@@ -1,6 +1,7 @@
 """Local cross-language fixture. No public connection is made."""
 import asyncio, contextlib, os, pathlib, ssl, struct, sys, tempfile, subprocess
-from relay import Server, MAGIC, CHUNK, HEADER, public_dial, exact, close
+from relay import Server, MAGIC, UUID_MARKER, CHUNK, HEADER, public_dial, exact, close
+from uuid import UUID
 from ws_transport import serve_bond, Reader, Writer, PATH
 from websockets.legacy.client import connect
 TOKEN=bytes.fromhex("01"*32)
@@ -94,15 +95,26 @@ async def test(directory):
     echo_listener=await asyncio.start_server(echo,"127.0.0.1",0);echo_port=echo_listener.sockets[0].getsockname()[1]
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.load_cert_chain(directory/"cert.pem",directory/"key.pem")
     client=ssl.create_default_context(cafile=str(directory/"cert.pem"))
-    srv=Server(TOKEN,dial=dial);origin=await serve_bond(srv,"127.0.0.1",0)
+    user=UUID("12345678-1234-4234-8234-123456789abc")
+    other=UUID("12345678-1234-4234-8234-123456789abd")
+    auth_calls=[]
+    async def auth(account):
+        auth_calls.append(account)
+        return account in (str(user),str(other))
+    credential=UUID_MARKER+user.bytes
+    srv=Server(uuid_auth=auth,dial=dial);origin=await serve_bond(srv,"127.0.0.1",0)
     listener=await tls_edge(origin.sockets[0].getsockname()[1],ctx)
     port=listener.sockets[0].getsockname()[1]
-    async def lane(i,sid,token=TOKEN):
+    async def lane(i,sid,token=credential):
         ws=await connect(f"wss://relay.test:{port}"+PATH,host="127.0.0.1",port=port,ssl=client,server_hostname="relay.test",compression=None)
         r,w=Reader(ws),Writer(ws)
         h=b"example.test";w.write(MAGIC+token+sid+bytes([i,len(h)])+h+struct.pack("!H",443));await w.drain()
         return r,w
-    sid=os.urandom(16);a,b=await asyncio.gather(lane(0,sid),lane(1,sid))
+    sid=os.urandom(16);a=await lane(0,sid)
+    await asyncio.sleep(.05)
+    cross=await lane(1,sid,UUID_MARKER+other.bytes)
+    assert await exact(cross[0],1,5)==b"\x01";await close(cross[1])
+    b=await lane(1,sid)
     assert await exact(a[0],1,5)==await exact(b[0],1,5)==b"\x00"
     data=os.urandom(1024*1024);chunks=[(i,data[i:i+CHUNK]) for i in range(0,len(data),CHUNK)]
     async def write(path,frames):
@@ -123,11 +135,16 @@ async def test(directory):
     assert v1[1]>0 and v2[1]>0, (v1[1],v2[1])
     await close(a[1]);await close(b[1])
     bad=await lane(0,os.urandom(16),b"\x99"*32);assert await exact(bad[0],1,5)==b"\x01";await close(bad[1])
+    unknown=await lane(0,os.urandom(16),UUID_MARKER+UUID(int=0).bytes)
+    assert await exact(unknown[0],1,5)==b"\x01";await close(unknown[1])
+    legacy=await lane(0,os.urandom(16),TOKEN)
+    assert await exact(legacy[0],1,5)==b"\x01";await close(legacy[1])
+    assert auth_calls.count(str(user))==2
     for h in ["127.0.0.1","169.254.169.254","::1","10.0.0.2","224.0.0.1"]:
         try:await public_dial(h,443,set());raise AssertionError(h)
         except ValueError:pass
     listener.close();echo_listener.close();origin.close();await listener.wait_closed();await echo_listener.wait_closed();await origin.wait_closed()
-    print("PASS WSS reverse proxy two-path 1 MiB full-duplex ordered echo, both lanes used, auth denial, private/multicast destination rejection")
+    print("PASS WSS reverse proxy two-path 1 MiB full-duplex ordered echo, both lanes used, UUID auth, cross-account lane denial, unknown/legacy denial, private/multicast destination rejection")
 if __name__=="__main__":
     if len(sys.argv)>2 and sys.argv[1]=="--fixture":asyncio.run(fixture(sys.argv[2]))
     else:
