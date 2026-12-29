@@ -1,0 +1,143 @@
+diff --git a/hiddifypanel/admin_v2/src/core/layout/sakai/composables/useAdminMenu.ts b/hiddifypanel/admin_v2/src/core/layout/sakai/composables/useAdminMenu.ts
+index 1d750cc94..0e69d820c 100644
+--- a/hiddifypanel/admin_v2/src/core/layout/sakai/composables/useAdminMenu.ts
++++ b/hiddifypanel/admin_v2/src/core/layout/sakai/composables/useAdminMenu.ts
+@@ -77,6 +77,11 @@ export function useAdminMenu() {
+         : [
+             { label: t('menu.dashboard'), icon: 'pi pi-fw pi-home', to: '/' },
+             ...serverItems('manager'),
++            ...(isSuperAdmin.value ? [{
++              label: 'IranPro Bonding',
++              icon: 'pi pi-fw pi-link',
++              to: '/iranpro/bonding',
++            }] : []),
+             tools.value,
+           ],
+       // Domains, protocols, outbounds, settings, the proxy editor, then the rest (backup, apply, ...).
+diff --git a/hiddifypanel/admin_v2/src/features/iranpro/views/IranProView.vue b/hiddifypanel/admin_v2/src/features/iranpro/views/IranProView.vue
+new file mode 100644
+index 000000000..776bd895e
+--- /dev/null
++++ b/hiddifypanel/admin_v2/src/features/iranpro/views/IranProView.vue
+@@ -0,0 +1,38 @@
++<script setup lang="ts">
++import { onMounted, ref } from 'vue'
++type Health = {bonding_tcp_ready:boolean;bonding_ws_ready:boolean;public_wss_verified:boolean;app_pair_verified:boolean;protocol:string;path:string;public_port:number}
++const status=ref<Health|null>(null)
++const loading=ref(false)
++const error=ref('')
++async function refresh(){
++  const match=window.location.pathname.match(/^\/([^/]+)\/admin\/v2(?:\/|$)/)
++  if(!match){error.value='مسیر پنل یافت نشد.';return}
++  loading.value=true;error.value=''
++  try{
++    const response=await fetch('/'+match[1]+'/admin/iranpro-status/',{credentials:'same-origin',cache:'no-store'})
++    if(!response.ok)throw Error('health')
++    status.value=await response.json()
++  }catch{status.value=null;error.value='وضعیت سرویس قابل دریافت نیست.'}finally{loading.value=false}
++}
++onMounted(refresh)
++</script>
++<template>
++  <div class="bond-page" dir="rtl">
++    <div class="bond-head"><div><div class="brand">IranPro One</div><h2>مدیریت Bonding</h2></div><RouterLink to="/outbounds">تنظیمات Outbounds</RouterLink></div>
++    <div class="service-grid">
++      <section><i class="pi pi-link"/><h3>سرویس Bonding</h3><p>رله اختصاصی دو مسیر TCP، سازگار با پروتکل IPB2 اپ ایران‌پرو.</p>
++        <dl><dt>پورت محلی TCP</dt><dd>{{status?(status.bonding_tcp_ready?'در دسترس':'در دسترس نیست'):'نامشخص'}}</dd><dt>WebSocket محلی</dt><dd>{{status?(status.bonding_ws_ready?'Upgrade موفق':'Upgrade ناموفق'):'نامشخص'}}</dd><dt>WSS عمومی و TLS</dt><dd>نیازمند تست دامنه</dd><dt>دو مسیر واقعی اپ</dt><dd>نیازمند تست با اپ</dd></dl>
++        <button type="button" class="refresh" :disabled="loading" @click="refresh">{{loading?'در حال بررسی…':'بررسی وضعیت'}}</button><p v-if="error" role="alert">{{error}}</p>
++      </section>
++      <section><i class="pi pi-mobile"/><h3>تنظیمات اپ IranPro One</h3><dl><dt>پروتکل</dt><dd>IPB2 / WSS</dd><dt>پورت عمومی</dt><dd>443</dd><dt>مسیر</dt><dd><code>/iranpro-bonding/v2</code></dd></dl><p>در اپ، سرویس Eco و دو کانفیگ متفاوت را انتخاب کنید. دامنهٔ HTTPS معتبر و توکن خصوصی را در تنظیمات Bonding وارد کنید. توکن در پنل نمایش داده نمی‌شود.</p><p>خروجی ترافیک Bonding از خود رله است؛ Outbounds هیدیفای مسیرهای عادی را تعیین می‌کند. تست محلی به معنی اتصال واقعی اپ یا افزایش سرعت نیست.</p></section>
++    </div>
++  </div>
++</template>
++<style scoped>
++.bond-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem}
++.bond-head h2{margin:.4rem 0}.brand{font-weight:700;color:#33976b}
++.service-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:1rem}
++.service-grid section{border:1px solid var(--p-content-border-color);border-radius:12px;padding:1.3rem;background:var(--p-content-background)}
++.service-grid p{line-height:1.8}.service-grid i{color:#33976b;font-size:1.5rem}.refresh{padding:.7rem 1rem;border-radius:8px;border:1px solid var(--p-content-border-color);background:var(--p-content-background);cursor:pointer}
++dl{display:grid;grid-template-columns:1fr 1fr;gap:.8rem;margin:1.3rem 0}dt{color:var(--p-text-muted-color)}dd{margin:0;overflow-wrap:anywhere;direction:rtl}
++</style>
+diff --git a/hiddifypanel/admin_v2/src/router/index.ts b/hiddifypanel/admin_v2/src/router/index.ts
+index f0bd2866d..750293384 100644
+--- a/hiddifypanel/admin_v2/src/router/index.ts
++++ b/hiddifypanel/admin_v2/src/router/index.ts
+@@ -84,6 +84,12 @@ const routes = [
+         component: () => import('@/features/admins/views/MyAccountView.vue'),
+         beforeEnter: () => (isChildPanel.value ? { name: 'node-home' } : true),
+       },
++      {
++        path: 'iranpro/:section?',
++        name: 'iranpro',
++        component: () => import('@/features/iranpro/views/IranProView.vue'),
++        beforeEnter: (to) => !isSuperAdmin.value || isChildPanel.value ? { name: 'dashboard' } : to.params.section === 'bonding' ? true : { name: 'iranpro', params: { section: 'bonding' } },
++      },
+       {
+         path: 'settings',
+         name: 'settings',
+diff --git a/hiddifypanel/panel/admin/__init__.py b/hiddifypanel/panel/admin/__init__.py
+index 2fd72193c..6a7c68dbe 100644
+--- a/hiddifypanel/panel/admin/__init__.py
++++ b/hiddifypanel/panel/admin/__init__.py
+@@ -22,6 +22,8 @@ def init_app(app):
+         return redirect(hurl_for("admin.admin_v2"))
+ 
+     register_v2_routes(app, admin_bp)
++    from .iranpro_view import register_iranpro_routes
++    register_iranpro_routes(admin_bp)
+ 
+     app.register_blueprint(admin_bp, url_prefix="/<proxy_path>/admin/")
+     app.register_blueprint(admin_bp, name=f"child_{admin_bp.name}", url_prefix="/<proxy_path>/<int:child_id>/admin/")
+diff --git a/hiddifypanel/panel/admin/iranpro_view.py b/hiddifypanel/panel/admin/iranpro_view.py
+new file mode 100644
+index 000000000..efbc8c0dd
+--- /dev/null
++++ b/hiddifypanel/panel/admin/iranpro_view.py
+@@ -0,0 +1,47 @@
++"""Owner-only local Bonding health. No sales proxy or token access."""
++import base64
++import hashlib
++import http.client
++import secrets
++from flask import abort, jsonify
++from hiddifypanel import g, hutils
++from hiddifypanel.auth import login_required
++from hiddifypanel.models import Role
++
++HOST = "127.0.0.1"
++PORT = 18443
++PATH = "/iranpro-bonding/v2"
++
++def relay_health():
++    """A complete local WebSocket upgrade, not merely an open TCP port.
++    Never authenticates, sends payload, reads a token or probes a supplied address.
++    """
++    tcp = False
++    ws = False
++    conn = http.client.HTTPConnection(HOST, PORT, timeout=2)
++    try:
++        conn.connect()
++        tcp = True
++        key = base64.b64encode(secrets.token_bytes(16)).decode("ascii")
++        expected = base64.b64encode(hashlib.sha1((key+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()).decode("ascii")
++        conn.request("GET", PATH, headers={"Upgrade":"websocket","Connection":"Upgrade","Sec-WebSocket-Key":key,"Sec-WebSocket-Version":"13"})
++        response = conn.getresponse()
++        ws = (response.status == 101 and response.getheader("Upgrade","").lower()=="websocket"
++              and "upgrade" in [v.strip().lower() for v in response.getheader("Connection","").split(",")]
++              and response.getheader("Sec-WebSocket-Accept")==expected)
++    except (OSError, http.client.HTTPException):
++        pass
++    finally:
++        conn.close()
++    return {"bonding_tcp_ready":tcp,"bonding_ws_ready":ws,"public_wss_verified":False,"app_pair_verified":False,
++            "protocol":"IPB2","path":PATH,"public_port":443}
++
++def register_iranpro_routes(admin_bp):
++    @admin_bp.route("/iranpro-status/")
++    @login_required(roles={Role.super_admin})
++    def iranpro_status():
++        if hutils.node.is_child() or (g.get("child") and getattr(g.child,"id",0)!=0):
++            abort(403)
++        response=jsonify(relay_health())
++        response.headers["Cache-Control"]="no-store"
++        return response
