@@ -1,0 +1,236 @@
+--- a/hiddifypanel/admin_v2/src/core/layout/sakai/composables/useAdminMenu.ts
++++ b/hiddifypanel/admin_v2/src/core/layout/sakai/composables/useAdminMenu.ts
+@@ -81,7 +81,7 @@
+               label: 'IranPro Bonding',
+               icon: 'pi pi-fw pi-link',
+               to: '/iranpro/bonding',
+-            }] : []),
++            }, { label: 'IranPro Tunnel', icon: 'pi pi-fw pi-directions', to: '/tunnel' }] : []),
+             tools.value,
+           ],
+       // Domains, protocols, outbounds, settings, the proxy editor, then the rest (backup, apply, ...).
+--- a/hiddifypanel/admin_v2/src/router/index.ts
++++ b/hiddifypanel/admin_v2/src/router/index.ts
+@@ -89,6 +89,12 @@
+         name: 'iranpro',
+         component: () => import('@/features/iranpro/views/IranProView.vue'),
+         beforeEnter: (to) => !isSuperAdmin.value || isChildPanel.value ? { name: 'dashboard' } : to.params.section === 'bonding' ? true : { name: 'iranpro', params: { section: 'bonding' } },
++      },
++      {
++        path: 'tunnel',
++        name: 'iranpro-tunnel',
++        component: () => import('@/features/iranpro/views/TunnelView.vue'),
++        beforeEnter: () => !isSuperAdmin.value || isChildPanel.value ? { name: 'dashboard' } : true,
+       },
+       {
+         path: 'settings',
+--- a/hiddifypanel/admin_v2/src/features/iranpro/views/IranProView.vue
++++ b/hiddifypanel/admin_v2/src/features/iranpro/views/IranProView.vue
+@@ -1,6 +1,6 @@
+ <script setup lang="ts">
+ import { onMounted, ref } from 'vue'
+-type Health = {reverse_service?:string;bonding_tcp_ready:boolean;bonding_ws_ready:boolean;metering_required:boolean;public_wss_verified:boolean;app_pair_verified:boolean;protocol:string;path:string;public_port:number}
++type Health = {bonding_tcp_ready:boolean;bonding_ws_ready:boolean;metering_required:boolean;public_wss_verified:boolean;app_pair_verified:boolean;protocol:string;path:string;public_port:number}
+ const status=ref<Health|null>(null)
+ const loading=ref(false)
+ const error=ref('')
+@@ -18,27 +18,13 @@
+ </script>
+ <template>
+   <div class="bond-page" dir="rtl">
+-    <div class="bond-head"><div><div class="brand">IranPro One</div><h2>مدیریت Bonding و Reverse</h2></div><RouterLink to="/outbounds">تنظیمات Outbounds</RouterLink></div>
++    <div class="bond-head"><div><div class="brand">IranPro One</div><h2>مدیریت Bonding</h2></div><RouterLink to="/outbounds">تنظیمات Outbounds</RouterLink></div>
+     <div class="service-grid">
+       <section><i class="pi pi-link"/><h3>سرویس Bonding</h3><p>رله اختصاصی دو مسیر TCP، سازگار با پروتکل IPB2 اپ ایران‌پرو.</p>
+         <dl><dt>پورت محلی TCP</dt><dd>{{status?(status.bonding_tcp_ready?'در دسترس':'در دسترس نیست'):'نامشخص'}}</dd><dt>رله حساب‌دار</dt><dd>{{status?(status.metering_required?'محافظت‌شده':'غیرفعال یا قدیمی'):'نامشخص'}}</dd><dt>WSS داخلی و TLS</dt><dd>نیازمند تست مسیر کانفیگ</dd><dt>دو مسیر واقعی اپ</dt><dd>نیازمند تست با اپ</dd></dl>
+         <button type="button" class="refresh" :disabled="loading" @click="refresh">{{loading?'در حال بررسی…':'بررسی وضعیت'}}</button><p v-if="error" role="alert">{{error}}</p>
+       </section>
+       <section><i class="pi pi-mobile"/><h3>تنظیمات اپ IranPro One</h3><dl><dt>پروتکل</dt><dd>IPB2 / WSS</dd><dt>پورت عمومی</dt><dd>پورت کانفیگ‌ها (WSS)</dd><dt>مسیر</dt><dd><code>/iranpro-bonding/v2</code></dd></dl><p>در اپ، سرویس Eco و لینک اشتراک HTTPS هیدیفای را وارد کنید. دامنه و UUID از اشتراک و پورت از کانفیگ‌های هم‌پورت استخراج می‌شود. کلید کاربر نمایش داده نمی‌شود. مسیر WSS فقط از داخل اتصال هیدیفای مجاز است؛ حجم ارسال و دریافت هر دو مسیر به حساب همان UUID در سیستم عادی مصرف هیدیفای ثبت می‌شود. هیچ کسر حجم جداگانه‌ای در رله انجام نمی‌شود.</p><p>خروجی ترافیک Bonding از خود رله است؛ Outbounds هیدیفای مسیرهای عادی را تعیین می‌کند. تست محلی به معنی اتصال واقعی اپ یا افزایش سرعت نیست.</p></section>
+-    </div>
+-    <div class="service-grid reverse-grid">
+-      <section>
+-        <i class="pi pi-arrows-h"/><h3>Reverse معمولی — هیدیفای خارج به ثنایی ایران</h3>
+-        <dl><dt>سرویس مستقل</dt><dd>{{status?.reverse_service==='active'?'فعال':status?.reverse_service==='inactive'?'غیرفعال':status?.reverse_service==='failed'?'خطا':'نامشخص یا نصب نشده'}}</dd><dt>اتصال واقعی به ایران</dt><dd>نیازمند تست از ثنایی</dd><dt>نوع اتصال</dt><dd>VLESS Reverse / TLS</dd></dl>
+-        <p>در ثنایی یک ورودی VLESS با کاربر اختصاصی Reverse بسازید. ترافیک کاربران ورودی ایران را به تگ Reverse همان کاربر مسیریابی کنید.</p>
+-        <p>در SSH هیدیفای خارج، دامنه ایران، پورت و مسیر همان ورودی را جایگزین کنید. UUID اختصاصی در ترمینال به‌صورت مخفی وارد می‌شود.</p>
+-        <pre class="reverse-command" dir="ltr">cd /opt/hiddify-manager
+-bash iranpro-addon/setup-reverse.sh iran.example.com 443 /reverse ws
+-systemctl enable --now iranpro-reverse
+-systemctl is-active iranpro-reverse</pre>
+-        <p>برای XHTTP به‌جای ws عبارت xhttp وارد کنید. سرویس جداست و هیچ کاربر یا ورودی موجود هیدیفای را تغییر نمی‌دهد. خروجی مستقیم خارج است؛ روشن بودن سرویس به معنی اتصال موفق تونل نیست.</p>
+-        <button type="button" class="refresh" :disabled="loading" @click="refresh">بررسی وضعیت</button>
+-      </section>
+     </div>
+   </div>
+ </template>
+@@ -49,5 +35,4 @@
+ .service-grid section{border:1px solid var(--p-content-border-color);border-radius:12px;padding:1.3rem;background:var(--p-content-background)}
+ .service-grid p{line-height:1.8}.service-grid i{color:#33976b;font-size:1.5rem}.refresh{padding:.7rem 1rem;border-radius:8px;border:1px solid var(--p-content-border-color);background:var(--p-content-background);cursor:pointer}
+ dl{display:grid;grid-template-columns:1fr 1fr;gap:.8rem;margin:1.3rem 0}dt{color:var(--p-text-muted-color)}dd{margin:0;overflow-wrap:anywhere;direction:rtl}
+-.reverse-grid{margin-top:1rem}.reverse-command{padding:.8rem;border:1px solid var(--p-content-border-color);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
+ </style>
+--- a/hiddifypanel/panel/admin/iranpro_view.py
++++ b/hiddifypanel/panel/admin/iranpro_view.py
+@@ -1,6 +1,6 @@
+ """Owner-only local Bonding health. No sales proxy or token access."""
+ import http.client
+-from flask import abort, jsonify
++from flask import abort, jsonify, request
+ from hiddifypanel import g, hutils
+ from hiddifypanel.auth import login_required
+ from hiddifypanel.models import Role
+@@ -34,18 +34,49 @@
+     def iranpro_status():
+         if hutils.node.is_child() or (g.get("child") and getattr(g.child,"id",0)!=0):
+             abort(403)
+-        response=jsonify({**relay_health(), "reverse_service": reverse_status()})
++        response=jsonify(relay_health())
+         response.headers["Cache-Control"]="no-store"
+         return response
++
++    @admin_bp.route("/iranpro-tunnel/", methods=["GET", "POST"])
++    @login_required(roles={Role.super_admin})
++    def iranpro_tunnel():
++        if hutils.node.is_child() or (g.get("child") and getattr(g.child,"id",0)!=0):
++            abort(403)
++        if request.method == "POST":
++            from urllib.parse import urlsplit
++            origin=request.headers.get("Origin", "")
++            # JSON + custom same-origin header defeats ordinary cross-site form submission.
++            if (request.headers.get("X-IranPro-Tunnel") != "1" or not request.is_json
++                    or urlsplit(origin).scheme != "https"
++                    or urlsplit(origin).netloc.lower() != request.host.lower()
++                    or request.headers.get("Sec-Fetch-Site") not in (None, "same-origin")):
++                abort(403)
++            if request.content_length is None or request.content_length > 8192:
++                abort(413)
++            body=request.get_json(silent=True)
++            if not isinstance(body,dict) or body.get("action") not in ("save","start","stop"):
++                abort(400)
++        else:
++            body={"action":"status"}
++        result=tunnel_control(body)
++        response=jsonify(result)
++        response.headers["Cache-Control"]="no-store"
++        return response, (200 if result.get("ok") else 400)
+
+
+-def reverse_status():
+-    """Only service state, not peer connectivity. No secrets or privileged commands."""
++def tunnel_control(body):
++    """Fixed root-owned helper; credentials are sent through stdin, never argv."""
++    import json
+     import subprocess
+     try:
+-        proc=subprocess.run(["/usr/bin/systemctl", "is-active", "iranpro-reverse.service"],
+-                            capture_output=True, text=True, timeout=1)
+-        state=proc.stdout.strip()
+-        return state if state in {"active", "inactive", "failed", "activating", "deactivating"} else "unknown"
+-    except (OSError, subprocess.TimeoutExpired):
+-        return "unknown"
++        proc=subprocess.run(["/usr/bin/sudo", "-n", "/usr/local/libexec/iranpro-reverse/control.py"],
++                            input=json.dumps(body), capture_output=True, text=True, timeout=60)
++        if proc.returncode:
++            return {"ok":False,"installed":False,"error":"Reverse control helper unavailable"}
++        data=json.loads(proc.stdout)
++        if not isinstance(data,dict):
++            raise ValueError
++        return data
++    except (OSError, ValueError, subprocess.TimeoutExpired):
++        return {"ok":False,"installed":False,"error":"Reverse control helper unavailable"}
+--- /dev/null
++++ b/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelView.vue
+@@ -0,0 +1,93 @@
++<script setup lang="ts">
++import { computed, onMounted, ref } from 'vue'
++type Status={ok:boolean;installed?:boolean;configured?:boolean;state?:string;domain?:string;port?:number;transport?:string;error?:string}
++const tab=ref<'bridge'|'portal'>('bridge')
++const status=ref<Status|null>(null)
++const link=ref('')
++const busy=ref(false)
++const message=ref('')
++const error=ref('')
++const inboundTag=ref('inbound-test')
++const portalDomain=ref('')
++const portalPort=ref(8443)
++const portalPath=ref('/iranpro-reverse')
++const portalTransport=ref<'ws'|'xhttp'>('ws')
++const portalUuid=ref('')
++const generatedLink=computed(()=>{
++  if(!/^[a-zA-Z0-9.-]+$/.test(portalDomain.value)||!portalUuid.value||!portalPath.value.startsWith('/'))return ''
++  const q=new URLSearchParams({type:portalTransport.value,security:'tls',encryption:'none',host:portalDomain.value,sni:portalDomain.value,path:portalPath.value})
++  return 'vless://'+portalUuid.value+'@'+portalDomain.value+':'+portalPort.value+'?'+q.toString()+'#IranPro-Reverse'
++})
++function generateUuid(){portalUuid.value=crypto.randomUUID()}
++const route= computed(()=>JSON.stringify({type:'field',inboundTag:[inboundTag.value],outboundTag:'iranpro-reverse-out'},null,2))
++const client= computed(()=>JSON.stringify({id:portalUuid.value||'UUID_FROM_3X_UI',reverse:{tag:'iranpro-reverse-out'}},null,2))
++const stateLabel=computed(()=>({active:'در حال اجرا',inactive:'متوقف',failed:'خطا',activating:'در حال راه‌اندازی'}[status.value?.state??'']??'نامشخص'))
++async function control(action:'status'|'save'|'start'|'stop'){
++  const match=window.location.pathname.match(/^\/([^/]+)\/admin\/v2(?:\/|$)/)
++  if(!match){error.value='مسیر پنل یافت نشد.';return}
++  busy.value=true;error.value='';message.value=''
++  try{
++    const options:RequestInit={credentials:'same-origin',cache:'no-store'}
++    if(action!=='status'){
++      options.method='POST';options.headers={'Content-Type':'application/json','X-IranPro-Tunnel':'1'}
++      options.body=JSON.stringify(action==='save'?{action,link:link.value.trim()}:{action})
++    }
++    const response=await fetch('/'+match[1]+'/admin/iranpro-tunnel/',options)
++    const result:Status=await response.json()
++    if(!result.ok){if(result.installed===false)status.value=result;throw Error(result.error||'عملیات ناموفق')}
++    status.value=result
++    if(action==='save'){link.value='';message.value='پیکربندی معتبر ذخیره شد؛ اتصال واقعی را از ثنایی تست کنید.'}
++    if(action==='stop')message.value='سرویس Reverse متوقف شد.'
++  }catch(e){error.value=e instanceof Error?e.message:'دسترسی به سرویس ممکن نیست.'}finally{busy.value=false}
++}
++onMounted(()=>control('status'))
++</script>
++<template>
++  <div class="tunnel" dir="rtl">
++    <header><div><h2>مدیریت تانل</h2><p>Reverse معمولی Xray · مستقل از Bonding</p></div><button :disabled="busy" @click="control('status')">بروزرسانی وضعیت</button></header>
++    <div class="tabs">
++      <button :class="{selected:tab==='bridge'}" @click="tab='bridge'"><i class="pi pi-globe"/> اتصال از خارج (Bridge)</button>
++      <button :class="{selected:tab==='portal'}" @click="tab='portal'"><i class="pi pi-server"/> ورودی ایران (Portal)</button>
++    </div>
++    <div v-if="tab==='bridge'" class="layout">
++      <section>
++        <h3>وارد کردن لینک ثنایی</h3>
++        <label for="reverse-link">لینک کانفیگ VLESS کاربر اختصاصی Reverse</label>
++        <textarea id="reverse-link" v-model="link" dir="ltr" rows="4" autocomplete="off" spellcheck="false" placeholder="vless://…?type=ws&amp;security=tls" :disabled="busy"/>
++        <p>دامنه، پورت، UUID، نوع انتقال و مسیر از لینک خوانده می‌شود. فقط WS یا XHTTP با TLS معتبر. لینک اشتراک، REALITY و TLS ناامن پذیرفته نمی‌شود.</p>
++        <button class="primary" :disabled="busy||!link.trim()||status?.installed===false" @click="control('save')">{{busy?'در حال بررسی…':'ذخیره و اتصال'}}</button>
++        <p v-if="status?.installed===false" class="notice">ابتدا کنترل‌کننده را یک بار روی سرور نصب کنید: <code dir="ltr">bash /opt/hiddify-manager/iranpro-addon/install-reverse-ui.sh</code></p>
++      </section>
++      <section>
++        <h3>وضعیت Reverse</h3>
++        <span class="state" :class="{live:status?.state==='active'}">{{stateLabel}}</span>
++        <dl><dt>دامنه ایران</dt><dd dir="ltr">{{status?.domain||'—'}}</dd><dt>پورت</dt><dd>{{status?.port||'—'}}</dd><dt>انتقال</dt><dd>{{status?.transport||'—'}}</dd><dt>اتصال از ثنایی</dt><dd>نیازمند تست ترافیک</dd></dl>
++        <div class="actions"><button :disabled="busy||!status?.configured||status?.state==='active'" @click="control('start')">راه‌اندازی</button><button :disabled="busy||!status?.configured" @click="control('stop')">توقف</button></div>
++        <p>خروجی مستقیم سرور خارج است. کاربران و Core اصلی هیدیفای تغییر نمی‌کنند.</p>
++      </section>
++    </div>
++    <section v-else>
++      <h3>تنظیم Portal در ثنایی ایران</h3>
++      <p>در ثنایی یک ورودی VLESS با WS/XHTTP و TLS بسازید. یک کاربر اختصاصی برای Reverse تعریف کنید و Reverse Tag آن را برابر مقدار زیر بگذارید:</p>
++      <div class="portal-form">
++        <label>دامنه ایران<input v-model="portalDomain" dir="ltr" placeholder="reverse.example.com"/></label>
++        <label>پورت TLS<select v-model.number="portalPort"><option v-for="p in [443,2053,2083,2087,2096,8443]" :key="p" :value="p">{{p}}</option></select></label>
++        <label>انتقال<select v-model="portalTransport"><option value="ws">WebSocket</option><option value="xhttp">XHTTP</option></select></label>
++        <label>مسیر<input v-model="portalPath" dir="ltr"/></label>
++      </div>
++      <label>UUID اختصاصی<input v-model="portalUuid" dir="ltr" autocomplete="off" placeholder="UUID از ثنایی"/></label>
++      <button @click="generateUuid">ساخت UUID جدید</button>
++      <pre dir="ltr">{{client}}</pre>
++      <div v-if="generatedLink"><label>لینک کانفیگ مطابق این تنظیمات</label><textarea :value="generatedLink" readonly dir="ltr" rows="3"/><button @click="link=generatedLink;tab='bridge'">استفاده در زبانه Bridge</button></div>
++      <label for="user-inbound">تگ ورودی کاربران آزمایشی در ثنایی</label>
++      <input id="user-inbound" v-model="inboundTag" dir="ltr"/>
++      <p>قانون مسیریابی سمت ایران:</p>
++      <pre dir="ltr">{{route}}</pre>
++      <p>در ثنایی گواهی TLS معتبر، دامنه و پورت و UUID را مطابق این فرم تنظیم کنید. پس از ذخیره در ثنایی، لینک همان کاربر اختصاصی را کپی کرده و در زبانه Bridge وارد کنید. این راهنما تنظیمات ثنایی را از راه دور تغییر نمی‌دهد.</p>
++    </section>
++    <p v-if="error" class="notice" role="alert">{{error}}</p><p v-if="message" class="success" role="status">{{message}}</p>
++  </div>
++</template>
++<style scoped>
++.tunnel{display:grid;gap:1rem}.tunnel header{display:flex;align-items:center;justify-content:space-between;gap:1rem}.tunnel h2,.tunnel h3{margin:0 0 .6rem}.tunnel p{line-height:1.75;color:var(--p-text-muted-color);margin:.65rem 0}.tabs,.actions{display:flex;gap:.6rem;flex-wrap:wrap}.layout{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:1rem}.tunnel section{border:1px solid var(--p-content-border-color);border-radius:12px;padding:1.25rem;background:var(--p-content-background)}.tunnel button{border:1px solid var(--p-content-border-color);border-radius:9px;padding:.7rem 1rem;background:var(--p-content-background);cursor:pointer;color:inherit}.tunnel button:disabled{opacity:.5;cursor:not-allowed}.tunnel button.primary,.tunnel button.selected{background:#247e5b;color:white;border-color:#247e5b}.tunnel label{display:block;margin-bottom:.6rem}.portal-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:.8rem}.tunnel textarea,.tunnel input,.tunnel select{width:100%;border:1px solid var(--p-content-border-color);border-radius:8px;background:var(--p-content-background);color:inherit;padding:.8rem;font-family:monospace}.tunnel dl{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}.tunnel dd{margin:0;overflow-wrap:anywhere}.state{display:inline-block;background:var(--p-content-border-color);border-radius:16px;padding:.3rem .8rem}.state.live{color:#23875e}.notice{color:#b45309!important}.success{color:#23875e!important}.tunnel pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:.8rem;border-radius:8px;border:1px solid var(--p-content-border-color)}
++</style>

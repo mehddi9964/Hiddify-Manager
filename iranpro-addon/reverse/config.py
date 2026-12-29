@@ -22,7 +22,7 @@ def config(domain, port, user_id, path, transport="ws", blocked=()):
     if port not in PORTS:
         raise ValueError("Choose a Cloudflare-compatible HTTPS port")
     user_id = str(uuid.UUID(user_id.strip()))
-    if not re.fullmatch(r"/[A-Za-z0-9._~/-]{1,250}", path):
+    if not re.fullmatch(r"/[A-Za-z0-9._~/-]{0,250}", path):
         raise ValueError("Use the exact WebSocket or XHTTP path from 3x-ui")
     if transport not in ("ws", "xhttp"):
         raise ValueError("Unsupported transport")

@@ -181,3 +181,29 @@ Test locally with:
 ```bash
 XRAY_BIN=/path/to/xray python3 iranpro-addon/reverse/test_reverse.py
 ```
+
+## Tunnel administration in Admin V2
+
+The owner-only **IranPro Tunnel** menu is independent of the existing Bonding
+page. Install its fixed root-owned control helper once after updating the addon:
+```bash
+bash /opt/hiddify-manager/iranpro-addon/install-reverse-ui.sh
+```
+The installer grants the panel account permission to run exactly one root-owned
+script with no command-line arguments. Only the standalone reverse unit may be
+started/stopped by this script. No arbitrary shell command, paths, or JSON Xray
+config may be supplied. The UI accepts a single dedicated 3x-ui `vless://` link
+(plain VLESS, WS/XHTTP, verified TLS; address/host/SNI must match) and configures
+the outbound automatically. It validates with the installed Xray before replacing
+the existing config. The UUID is never returned in status or passed on argv.
+The link is not saved in browser storage. HTTPS is required for mutations.
+The Portal tab generates the Iranian client's tag, matching VLESS link and routing
+rule for manual application in 3x-ui; it does not remotely modify 3x-ui or open a
+new inbound on Hiddify. The operator must supply a valid origin certificate and
+test a dedicated user before changing production routing.
+
+Run the UI build using `umask 022` (not 077); make sure the unprivileged panel
+account can read the changed Python sources and compiled UI before restarting.
+A running reverse unit is not proof of Iran-side connectivity or user quota.
+No actual production service, sudoers installation or TLS connection was tested
+in the development environment. The root helper tests use mocked systemctl.
