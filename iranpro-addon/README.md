@@ -8,36 +8,111 @@ The fork applies a checked overlay to pinned Hiddify Panel submodule commit `1b5
 bash iranpro-addon/apply-admin-overlay.sh services/panel/src
 make ui
 ```
-The owner-only IranPro Bonding page checks the actual localhost WebSocket upgrade (not just TCP). The old sales URLs are not served. The Outbounds page keeps Hiddify's native rule order and default selection, includes latency/speed/egress testing, and requires Apply Configs after save. See [OUTBOUND-LOCATIONS.md](OUTBOUND-LOCATIONS.md). No apply or restart is performed by the overlay script. Before deploying to a production panel take a backup, test the build and schedule the normal Hiddify restart separately.
+The owner-only IranPro Bonding page checks whether the private metered origin is running (not proof of actual billing). The old sales URLs are not served. The Outbounds page keeps Hiddify's native rule order and default selection, includes latency/speed/egress testing, and requires Apply Configs after save. See [OUTBOUND-LOCATIONS.md](OUTBOUND-LOCATIONS.md). No apply or restart is performed by the overlay script. Before deploying to a production panel take a backup, test the build and schedule the normal Hiddify restart separately.
 
-## Relay and app
-The relay remains wire-compatible with IranPro One's native IPB2 protocol on WSS `/iranpro-bonding/v2`, TLS on the public port of the Eco configurations, Hiddify subscription UUID credential (16-byte marker + 16 UUID bytes), two distinct same-port Eco configurations, and TCP destination ports 80/443. Two lanes share a single ordered TCP byte stream. No direct internet fallback is added to the app; when pairing fails its existing first-Eco-profile fallback remains. UDP/DNS are unchanged; established streams cannot migrate if a lane disconnects. The relay connects directly to the final public destination, **independently of Hiddify's ordinary Outbounds**. Hiddify Outbounds can still route traffic to the relay; the relay's final destination is not routed through the selected Outbound. UUIDs are validated on both lanes against active Hiddify users, then rechecked every 30 seconds; each user is limited to four simultaneous relay streams. The relay does not itself account traffic against Hiddify quotas: do not expose it to unrestricted production users until accounting is verified. No guaranteed speed increase.
+## Metered Bonding (Beta 22.4)
 
-### Staging on Ubuntu 22.04/24.04
-Keep the existing panel, users and certificates. For a fresh relay:
+Both lanes are opened using the authenticated profiles of the same Hiddify subscription UUID.
+Xray and hiddify-core already count both upload and download per authenticated proxy user;
+the existing Hiddify usage scheduler records this in the user's `current_usage`, daily chart
+and admin usage. **Do not add the relay counters again**: that would double-charge the same
+traffic. Protocol/TLS overhead is included according to each core's normal counting rules;
+Bonding does not debit a separate wallet. The relay rechecks the account every 30 seconds.
+
+To prevent a public direct WSS connection from escaping those counters, the four template
+overrides route only the configured subscription hostname(s) and TCP port(s) internally to
+a TLS listener at **127.0.0.1:18444**. HAProxy answers the exact Bonding path only on that
+listener and replaces the metering header with a server-only secret. Relay origin
+127.0.0.1:18443 rejects missing/wrong/duplicate secret headers before session authentication.
+Public Bonding URL is denied; the client still dials the subscription domain and config port
+through its existing proxy lanes (normal TLS verification). No port is opened publicly.
+The trusted relay host and local Hiddify cores form the metering boundary. The official
+Beta 22.4 app filters out profiles whose credentials are not the subscription UUID;
+traffic from any nonstandard client is billed by the actual authenticated upstream proxy
+account, not by an untrusted claimed UUID. Do not mix different accounts in a custom client.
+Any unconfigured node/domain/port fails pairing and uses ordinary Eco; this setup is for a
+standalone/parent server's own profiles, not automatic cross-node deployment.
+The local origin must have a publicly trusted certificate for the subscription hostname,
+including where the outer proxy transport uses Cloudflare. Only selected HTTPS ports are
+redirected; normal HTTP paths retain existing HAProxy routing. Use the actual config port(s)
+(e.g. 443,8443); port 80 is intentionally excluded.
+The relay's final destination uses direct egress, not the configured Tor/WARP/Psiphon outbound.
+Private/loopback/known server destinations remain blocked, destination TCP 80/443 only.
+UDP/DNS and fallback are unchanged. No guaranteed speed increase.
+
+## New install (Ubuntu 22.04/24.04, empty server)
+
+As root, on a server with no existing Hiddify install:
 ```bash
-sudo bash iranpro-addon/install.sh bonding --client-path HIDDIFY_CLIENT_PATH YOUR_PUBLIC_IPV4 YOUR_PUBLIC_IPV6
+git clone --recurse-submodules -b iranpro-integration https://github.com/mehddi9964/Hiddify-Manager.git /opt/hiddify-manager
+cd /opt/hiddify-manager
+bash iranpro-addon/apply-admin-overlay.sh services/panel/src
+make build
 ```
-Omit IPv6 if absent. Include all public server addresses (including NAT), which are blocked as relay destinations. This starts the service on loopback only, verifies the local WebSocket upgrade, uses the local panel API to authenticate active subscription UUIDs, and does not open a public port. Existing relay/service or occupied port is detected; migrate an existing relay in a scheduled maintenance window and keep its old unit/token for rollback. The new installer uses UUID-only auth; old manual-token apps will need updating. HIDDIFY_CLIENT_PATH is the private client proxy path segment before the UUID in the subscription URL; apply the overlay and restart the panel first. Do not copy subscription links or UUIDs to public GitHub or logs.
-
-Use the exact HTTPS subscription host with DNS and valid TLS in Hiddify; Cloudflare if used should have Full (strict), enabled WebSockets and no challenge on the exact bonding path. The path must be reachable over WSS on each config port you plan to use; raw TLS/Reality-only ports may not support it. If replacing a prior dedicated-host override, export the original unmodified template from backup and generate a new override for the subscription hostname. Export and back up the effective `haproxy/server/fronts/in_httpmode` Jinja template. Generate a new override:
+Complete normal Hiddify domain/TLS and user setup. Then use the exact domain from the
+user subscription, HTTPS config ports, and public server IP(s):
 ```bash
-python3 iranpro-addon/route-template.py in_httpmode.j2 SUBSCRIPTION_DOMAIN --output in_httpmode.bonding.j2
+cd /opt/hiddify-manager
+bash iranpro-addon/setup-metered-bonding.sh sub.example.com 443,8443 YOUR_PUBLIC_IPV4
 ```
-If the exported template contains the **old marked IranPro sales+bonding override on the same host**, add `--replace-legacy` to remove those marked sections and replace them with Bonding-only routing. This intentionally removes the old public sales API route on that host; if an independent sales service is still required, migrate its route to a separate host first. Other Hiddify paths retain their original routing. The old independent sales systemd service (if previously installed) is not stopped or deleted automatically; handle it separately when ready. Review the diff, validate HAProxy config on staging, save via Proxy Templates and apply with a rollback copy; do not edit generated config or bind another listener on public 443.
+The setup reads the client proxy path privately, makes protected backups of the four
+effective templates and creates the internal routes + metering key, then installs (or
+upgrades) the relay. Give comma-separated hostnames if several subscription domains are used;
+include all public server IPs as separate arguments (IPv4 and IPv6, including NAT).
+Use only ports actually used by your configurations. Then use **Apply Configs** in Hiddify.
+Do not enable a public reverse proxy to the relay, edit generated config, or publish metering
+secrets, subscription URLs, or backup files.
 
-Run the relay check after applying:
+## Update an existing compatible editable checkout
+
+First export a full Hiddify backup and securely copy it off the server. Schedule a
+maintenance window; a panel restart may migrate the DB. Do not use this command on
+an unrelated release install, non-git directory, or incompatible submodule.
 ```bash
-python3 iranpro-addon/bonding/check.py
-python3 iranpro-addon/bonding/check.py --public-domain SUBSCRIPTION_DOMAIN --port CONFIG_PORT
+cd /opt/hiddify-manager
+git fetch https://github.com/mehddi9964/Hiddify-Manager.git iranpro-integration
+git merge --ff-only FETCH_HEAD
+git submodule update --init --recursive
+bash iranpro-addon/apply-admin-overlay.sh services/panel/src
+make ui
+systemctl restart hiddify-panel
+systemctl is-active hiddify-panel
+bash iranpro-addon/setup-metered-bonding.sh sub.example.com 443,8443 YOUR_PUBLIC_IPV4
 ```
-The second command verifies TLS and exact WSS handshake, not authenticated pairing. Pilot with the existing Android app: use Beta 22.3 or later, import the normal Hiddify HTTPS subscription and enable automatic Bonding. The app extracts the UUID and hostname from that account’s subscription and selects same-port configurations; manual mode uses the selected profile port, auto mode the largest same-port group. Open an HTTPS site, check both lanes show WSS connected and both byte counters move. Compare an individual profile against Bonding, then verify the app fallback with one lane unavailable. Test each real Tor/Psiphon/WARP/custom Outbound after applying configurations; selected country is only the observed egress.
+Use **Apply Configs**. If the merge or compatibility check fails, stop rather than force
+checkout or reset. Migrate a non-git/older incompatible installation using a full Hiddify
+backup restored on a separate fresh server; switch only after checking users, domains and
+traffic usage. The script does not delete users or DBs, and backs up the old relay unit/source
+as well. It intentionally stops an old unmetered relay rather than restarting it on failure.
+If configuration validation fails, restore the saved template overrides via the admin UI
+and keep Bonding disabled while fixing them. `route-template.py` is historical; do not use
+its old public route for a new installation.
+
+## Verify the installed service and quota
+
+```bash
+systemctl is-active iranpro-bonding
+python3 iranpro-addon/bonding/check.py --meter-key-file /etc/iranpro-bonding/meter-key
+python3 iranpro-addon/bonding/check.py --private-domain sub.example.com --port 443
+```
+The local checks must pass. A public-domain probe must **not** upgrade (403/denied):
+```bash
+python3 iranpro-addon/bonding/check.py --public-domain sub.example.com --port 443
+```
+Use Beta 22.4, one temporary Eco user and two working profiles belonging to that UUID.
+Compare the user's usage before/after a known upload and download with both lanes active.
+Allow the normal Hiddify usage scheduler to run (or invoke its update-usage command).
+Check the quota change is for this user, not another user or a separate relay quota,
+and that a depleted/disabled account cannot pair. Wire bytes can exceed payload bytes by
+normal transport overhead. The local fixture tests the guard and two-lane transport,
+not the live VPS's actual quota delta; verify this before public rollout.
 
 ## Tests (no public destination calls)
 ```bash
 python3 -m pip install 'flask>=3,<4' 'websockets>=12,<17'
 python3 -m unittest discover -s iranpro-addon/tests -p test_routes.py -v
 python3 -m unittest discover -s iranpro-addon/tests -p test_bridge.py -v
+python3 -m unittest discover -s iranpro-addon/tests -p test_metering.py -v
 python3 -m unittest discover -s iranpro-addon/tests -p 'test*probe*.py' -v
 python3 iranpro-addon/bonding/test_relay.py
 ```
