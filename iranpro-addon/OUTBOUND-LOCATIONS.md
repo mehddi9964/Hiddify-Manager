@@ -24,3 +24,9 @@ take precedence over the global default.
 - Run the overlay installer against the pinned submodule and rebuild Admin V2.
   Live provider connectivity, permissions for WARP interface binding, and the
   actual routing change must be tested on a staging VPS before production.
+
+For saved changes, run Apply Configs before measuring or selecting an exit; the
+UI disables tests while an apply notice is pending. A missing Tor installation
+cannot be made the global default. The integration test exercises actual curl
+TLS and SOCKS5 authentication using only a local fixture. No live provider is
+considered verified merely because the fixture passes.
