@@ -1,4 +1,6 @@
 import json
+import base64
+import re
 import os
 from pathlib import Path
 import tempfile
@@ -27,6 +29,26 @@ class TestLink(unittest.TestCase):
                 with tempfile.NamedTemporaryFile(suffix=".json") as f:
                     f.write(json.dumps(c).encode());f.flush()
                     subprocess.run([binary,"run","-test","-c",f.name],env=dict(os.environ,XRAY_LOCATION_ASSET=str(binary.parent)),check=True,capture_output=True,timeout=10)
+    def test_native_encrypted_http(self):
+        uid=str(uuid.uuid4())
+        key=base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
+        enc="mlkem768x25519plus.native.0rtt."+key
+        c=parse_link(f"vless://{uid}@iran.example.com:80?path=%2F&security=none&encryption={enc}&type=ws")
+        out=c["outbounds"][2]
+        self.assertEqual(out["settings"]["encryption"],enc)
+        self.assertEqual(out["settings"]["port"],80)
+        self.assertEqual(out["streamSettings"]["security"],"none")
+        self.assertNotIn("tlsSettings",out["streamSettings"])
+        with self.assertRaises(ValueError):parse_link(f"vless://{uid}@iran.example.com:80?security=none&encryption=none&type=ws")
+        with self.assertRaises(ValueError):parse_link(f"vless://{uid}@iran.example.com:80?security=none&encryption=mlkem768x25519plus.native.0rtt.invalid&type=ws")
+        if os.environ.get("XRAY_BIN"):
+            binary=Path(os.environ["XRAY_BIN"]).resolve()
+            generated=subprocess.check_output([binary,"vlessenc"],text=True)
+            enc=re.search(r'"encryption": "([^"]+)"',generated).group(1)
+            c=parse_link(f"vless://{uid}@iran.example.com:80?path=%2F&security=none&encryption={enc}&type=ws")
+            with tempfile.NamedTemporaryFile(suffix=".json") as f:
+                f.write(json.dumps(c).encode());f.flush()
+                subprocess.run([binary,"run","-test","-c",f.name],env=dict(os.environ,XRAY_LOCATION_ASSET=str(binary.parent)),check=True,capture_output=True,timeout=10)
     def test_reject(self):
         for suffix in ("&type=tcp","&type=ws&allowInsecure=1","&type=ws&security=none","&type=ws&sni=other.example.com","&type=xhttp&extra=%7B%7D","&type=ws&path=%2Fbad%3Bcmd"):
             with self.subTest(suffix=suffix),self.assertRaises(ValueError):parse_link(self.base+suffix)

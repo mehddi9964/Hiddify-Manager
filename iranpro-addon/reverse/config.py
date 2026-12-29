@@ -1,5 +1,6 @@
 """Generate an isolated, ordinary native VLESS reverse bridge for 3x-ui."""
 import argparse
+import base64
 import ipaddress
 import json
 import re
@@ -8,8 +9,17 @@ import uuid
 
 TAG = "iranpro-reverse-in"
 PORTS = (443, 2053, 2083, 2087, 2096, 8443)
+HTTP_PORTS = (80, 8080, 8880, 2052, 2082, 2086, 2095)
 
-def config(domain, port, user_id, path, transport="ws", blocked=()):
+def encrypted(value):
+    if not isinstance(value,str) or len(value)>3500 or not re.fullmatch(r'mlkem768x25519plus\.(native|xorpub|random)\.(0rtt|1rtt)(?:\.[A-Za-z0-9_-]+)+', value):
+        return False
+    try:
+        last=value.rsplit('.',1)[1]
+        return len(base64.urlsafe_b64decode(last+'='*(-len(last)%4))) in (32,1184)
+    except (ValueError,TypeError):return False
+
+def config(domain, port, user_id, path, transport="ws", blocked=(), *, security="tls", encryption="none"):
     domain = domain.strip().lower().rstrip(".")
     if not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", domain):
         raise ValueError("Use the Iranian TLS hostname, not a URL")
@@ -19,8 +29,14 @@ def config(domain, port, user_id, path, transport="ws", blocked=()):
         pass
     else:
         raise ValueError("Use a DNS hostname")
-    if port not in PORTS:
-        raise ValueError("Choose a Cloudflare-compatible HTTPS port")
+    if security not in ("tls","none"):
+        raise ValueError("Unsupported transport security")
+    if encryption!="none" and not encrypted(encryption):
+        raise ValueError("Unsupported VLESS encryption")
+    if security=="none" and encryption=="none":
+        raise ValueError("Unencrypted VLESS without TLS is not allowed")
+    if port not in (PORTS if security=="tls" else HTTP_PORTS+PORTS):
+        raise ValueError("Choose a Cloudflare-compatible transport port")
     user_id = str(uuid.UUID(user_id.strip()))
     if not re.fullmatch(r"/[A-Za-z0-9._~/-]{0,250}", path):
         raise ValueError("Use the exact WebSocket or XHTTP path from 3x-ui")
@@ -34,9 +50,9 @@ def config(domain, port, user_id, path, transport="ws", blocked=()):
     rules = [{"action": "block", "ip": deny},
              {"action": "block", "network": "tcp", "port": "25,465,587"},
              {"action": "allow", "network": "tcp,udp"}]
-    stream = {"network": transport, "security": "tls",
-              "tlsSettings": {"serverName": domain},
+    stream = {"network": transport, "security": security,
               transport + "Settings": {"host": domain, "path": path}}
+    if security=="tls":stream["tlsSettings"]={"serverName":domain}
     if transport == "xhttp":
         stream["xhttpSettings"]["mode"] = "auto"
     return {"log": {"loglevel": "warning"}, "inbounds": [],
@@ -46,7 +62,7 @@ def config(domain, port, user_id, path, transport="ws", blocked=()):
                            "settings": {"finalRules": rules,
                                         "firewall": rules}},
                           {"tag": "iran-portal", "protocol": "vless", "settings": {
-                              "address": domain, "port": port, "id": user_id, "encryption": "none",
+                              "address": domain, "port": port, "id": user_id, "encryption": encryption,
                               "reverse": {"tag": TAG}}, "streamSettings": stream}],
             "routing": {"domainStrategy": "AsIs", "rules": [
                 {"type": "field", "inboundTag": [TAG], "network": "tcp,udp",

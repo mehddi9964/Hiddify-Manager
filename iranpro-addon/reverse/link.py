@@ -15,10 +15,11 @@ def parse_link(raw, blocked=()):
     except (ValueError,TypeError):
         raise ValueError("Malformed VLESS link") from None
     typ=q.get("type","tcp")
-    if typ not in ("ws","xhttp") or q.get("security")!="tls":
-        raise ValueError("Only TLS WebSocket or XHTTP reverse links are supported")
-    if q.get("encryption","none")!="none" or q.get("flow",""):
-        raise ValueError("VLESS encryption must be none; flow must be empty")
+    security=q.get("security","none");encryption=q.get("encryption","none")
+    if typ not in ("ws","xhttp") or security not in ("tls","none"):
+        raise ValueError("Only WebSocket or XHTTP with TLS or VLESS encryption is supported")
+    if q.get("flow",""):
+        raise ValueError("VLESS flow must be empty")
     if any(q.get(k,"0").lower() not in ("0","false","") for k in ("allowInsecure","insecure")):
         raise ValueError("Insecure TLS is not supported")
     for k in ("host","sni"):
@@ -27,13 +28,13 @@ def parse_link(raw, blocked=()):
     if q.get("headerType","none") not in ("none",""):
         raise ValueError("Unsupported transport header")
     unsupported=set(q)-{"type","security","encryption","flow","host","sni","allowInsecure","insecure","headerType","path","fp","alpn","mode"}
-    if unsupported:raise ValueError("This link has unsupported parameters; export a plain VLESS TLS link")
-    c=config(u.hostname,u.port,unquote(u.username),q.get("path","/"),typ,blocked)
+    if unsupported:raise ValueError("This link has unsupported parameters; export an ordinary VLESS link")
+    c=config(u.hostname,u.port,unquote(u.username),q.get("path","/"),typ,blocked,security=security,encryption=encryption)
     stream=c["outbounds"][2]["streamSettings"]
     if q.get("fp") not in (None,"","chrome","firefox","safari","edge","ios","android","random","randomized"):
         raise ValueError("Unsupported TLS fingerprint")
-    if q.get("fp"):stream["tlsSettings"]["fingerprint"]=q["fp"]
-    if q.get("alpn"):
+    if q.get("fp") and security=="tls":stream["tlsSettings"]["fingerprint"]=q["fp"]
+    if q.get("alpn") and security=="tls":
         a=q["alpn"].split(",")
         if not a or any(x not in ("h2","http/1.1") for x in a):raise ValueError("Unsupported ALPN")
         stream["tlsSettings"]["alpn"]=a

@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -60,32 +61,37 @@ class TestReverse(unittest.IsolatedAsyncioTestCase):
         target=await asyncio.start_server(echo,"127.0.0.1",0)
         dest=target.sockets[0].getsockname()[1]
         portal,proxy=port(),port()
-        def iran(transport):
+        def iran(transport,decryption='none'):
             return {"log":{"loglevel":"warning"},"inbounds":[
                 {"tag":"callback","listen":"127.0.0.1","port":portal,"protocol":"vless",
-                 "settings":{"clients":[{"id":uid,"reverse":{"tag":"reverse-out"}}],"decryption":"none"},
+                 "settings":{"clients":[{"id":uid,"reverse":{"tag":"reverse-out"}}],"decryption":decryption},
                  "streamSettings":{"network":transport,"security":"none",transport+"Settings":{"path":"/reverse"}}},
                 {"tag":"users","listen":"127.0.0.1","port":proxy,"protocol":"socks","settings":{"auth":"noauth"}}],
                 "outbounds":[{"tag":"deny","protocol":"blackhole"}],"routing":{"rules":[
                 {"type":"field","inboundTag":["users"],"outboundTag":"reverse-out"}]}}
         try:
-            for transport in ("ws","xhttp"):
+            for transport, encrypted in (("ws",False),("xhttp",False),("ws",True)):
+                decryption=encryption="none"
+                if encrypted:
+                    generated=subprocess.check_output([binary,"vlessenc"],text=True)
+                    decryption=re.search(r'"decryption": "([^"]+)"',generated).group(1)
+                    encryption=re.search(r'"encryption": "([^"]+)"',generated).group(1)
                 with self.subTest(transport=transport),tempfile.TemporaryDirectory() as d:
                     base=Path(d)
-                    c=config("iran.example.com",443,uid,"/reverse",transport)
+                    c=config("iran.example.com",80 if encrypted else 443,uid,"/reverse",transport,security="none" if encrypted else "tls",encryption=encryption)
                     prod=base/"production.json";prod.write_text(json.dumps(c))
                     subprocess.run([binary,"run","-test","-c",prod],env=env,check=True,capture_output=True,timeout=10)
                     o=c["outbounds"][2]
                     o["settings"].update(address="127.0.0.1",port=portal)
                     o["streamSettings"]["security"]="none"
-                    o["streamSettings"].pop("tlsSettings")
+                    o["streamSettings"].pop("tlsSettings",None)
                     o["streamSettings"][transport+"Settings"].pop("host")
                     # ONLY in this local test: allow one echo service. Production blocks it.
                     for k in ("finalRules","firewall"):
                         c["outbounds"][1]["settings"][k].insert(0,{"action":"allow","network":"tcp","ip":["127.0.0.1"],"port":dest})
                     procs=[]
                     try:
-                        for name, cfg in [("iran",iran(transport)),("outside",c)]:
+                        for name, cfg in [("iran",iran(transport,decryption)),("outside",c)]:
                             p=base/(name+".json");p.write_text(json.dumps(cfg))
                             subprocess.run([binary,"run","-test","-c",p],env=env,check=True,capture_output=True,timeout=10)
                             procs.append(subprocess.Popen([binary,"run","-c",p],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL))
@@ -95,7 +101,7 @@ class TestReverse(unittest.IsolatedAsyncioTestCase):
                             try:
                                 got=await asyncio.wait_for(through_socks(proxy,dest,payload),3)
                                 self.assertEqual(got,payload)
-                                print("PASS native reverse",transport,len(got),"bytes")
+                                print("PASS native reverse",transport,"encrypted" if encrypted else "fixture",len(got),"bytes")
                                 break
                             except (OSError,asyncio.TimeoutError,asyncio.IncompleteReadError,AssertionError):
                                 if attempt==7:raise

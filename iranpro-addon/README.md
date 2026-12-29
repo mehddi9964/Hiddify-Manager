@@ -207,3 +207,16 @@ account can read the changed Python sources and compiled UI before restarting.
 A running reverse unit is not proof of Iran-side connectivity or user quota.
 No actual production service, sudoers installation or TLS connection was tested
 in the development environment. The root helper tests use mocked systemctl.
+
+### Native encrypted VLESS links (including port 80)
+
+The importer also recognizes Xray's native `mlkem768x25519plus` encryption
+on WS/XHTTP, including `security=none` on Cloudflare HTTP ports. The Xray
+encryption field is preserved exactly and validated by the installed core.
+This encrypts the VLESS payload but not the outer HTTP/WebSocket metadata;
+ordinary plaintext VLESS without TLS or native encryption is still rejected.
+Use the matching decryption setting on the Iranian VLESS inbound and dedicated
+Reverse client UUID. A helper-only update can be installed without restarting
+the panel or any existing tunnel: run `install-reverse-ui.sh` from the updated
+addon and paste the link in the existing Tunnel form. The UI text is updated
+on the next Admin V2 build.
