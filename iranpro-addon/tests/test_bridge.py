@@ -1,4 +1,4 @@
-"""Owner-only status API, actual local WSS handshake, sales routes absent."""
+"""Owner-only status API, protected local WSS origin, sales routes absent."""
 import asyncio, functools, importlib.util, os, pathlib, sys, threading, types, unittest
 from flask import Flask, Blueprint, g, request, abort
 ROOT=pathlib.Path(__file__).resolve().parents[1]
@@ -33,7 +33,7 @@ class BondingHealth(unittest.IsolatedAsyncioTestCase):
             for k,v in saved.items():
                 if v is None:sys.modules.pop(k,None)
                 else:sys.modules[k]=v
-        listener=await serve_bond(Server(bytes.fromhex("01"*32)),"127.0.0.1",0)
+        listener=await serve_bond(Server(meter_key="ab"*32),"127.0.0.1",0)
         m.PORT=listener.sockets[0].getsockname()[1]
         host=Flask(__name__)
         @host.before_request
@@ -49,8 +49,10 @@ class BondingHealth(unittest.IsolatedAsyncioTestCase):
             r=await asyncio.to_thread(query,path,owner)
             self.assertEqual(r.status_code,200)
             self.assertTrue(r.json["bonding_tcp_ready"])
-            self.assertTrue(r.json["bonding_ws_ready"])
-            self.assertTrue(await asyncio.to_thread(check,"127.0.0.1",m.PORT))
+            self.assertFalse(r.json["bonding_ws_ready"])
+            self.assertTrue(r.json["metering_required"])
+            self.assertFalse(await asyncio.to_thread(check,"127.0.0.1",m.PORT))
+            self.assertTrue(await asyncio.to_thread(check,"127.0.0.1",m.PORT,False,"ab"*32))
             self.assertFalse(r.json["public_wss_verified"])
             self.assertFalse(r.json["app_pair_verified"])
             self.assertEqual(r.json["protocol"],"IPB2")
@@ -61,7 +63,7 @@ class BondingHealth(unittest.IsolatedAsyncioTestCase):
             node.is_child=lambda:False
             listener.close();await listener.wait_closed()
             r=await asyncio.to_thread(query,path,owner)
-            self.assertFalse(r.json["bonding_tcp_ready"]);self.assertFalse(r.json["bonding_ws_ready"])
+            self.assertFalse(r.json["bonding_tcp_ready"]);self.assertFalse(r.json["metering_required"])
         finally:
             listener.close();await listener.wait_closed()
 if __name__=="__main__":unittest.main()
