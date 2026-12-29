@@ -1,0 +1,39 @@
+name: IranPro metered quota validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [iranpro-integration]
+    paths:
+      - 'iranpro-addon/metering.py'
+      - 'iranpro-addon/tests/test_metering*.py'
+      - 'iranpro-addon/bonding/**'
+      - 'iranpro-addon/admin-metering-overlay.patch'
+      - '.github/workflows/iranpro-metered-routing.yml'
+permissions:
+  contents: read
+jobs:
+  metering:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Apply pinned panel overlay
+        run: bash iranpro-addon/apply-admin-overlay.sh services/panel/src
+      - name: Template, health and relay tests
+        run: |
+          python -m pip install 'flask>=3,<4' 'websockets>=12,<17'
+          python -m unittest discover -s iranpro-addon/tests -p test_metering.py -v
+          python -m unittest discover -s iranpro-addon/tests -p test_bridge.py -v
+          python iranpro-addon/bonding/test_relay.py
+      - name: Verify native Xray per-user traffic counters
+        run: |
+          curl -fsSL --retry 3 https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip -o "$RUNNER_TEMP/xray.zip"
+          unzip -qo "$RUNNER_TEMP/xray.zip" -d "$RUNNER_TEMP/xray"
+          chmod +x "$RUNNER_TEMP/xray/xray"
+          "$RUNNER_TEMP/xray/xray" version
+          XRAY_BIN="$RUNNER_TEMP/xray/xray" python -m unittest discover -s iranpro-addon/tests -p test_metering_xray.py -v
