@@ -3,7 +3,9 @@
 set -euo pipefail
 umask 077
 [[ $EUID -eq 0 ]] || { echo "Run as root";exit 1; }
-[[ $# -ge 1 ]] || { echo "Usage: $0 PUBLIC_IP [OTHER_SERVER_IP ...]";exit 1; }
+[[ $# -ge 2 && "${1:-}" == "--client-path" ]] || { echo "Usage: $0 --client-path HIDDIFY_CLIENT_PATH PUBLIC_IP [OTHER_SERVER_IP ...]";exit 1; }
+client_path="$2";shift 2
+[[ "$client_path" =~ ^[A-Za-z0-9_-]{1,128}$ && $# -ge 1 ]] || { echo "Invalid client path or missing public IP";exit 1; }
 src="$(cd "$(dirname "$0")" && pwd)"
 blocked=()
 for ip in "$@"; do
@@ -25,10 +27,6 @@ fi
 /usr/bin/python3 -c 'from websockets.legacy.server import serve'
 install -d -m 755 /opt/iranpro-bonding
 install -m 644 "$src"/{relay.py,ws_transport.py,check.py} /opt/iranpro-bonding/
-install -d -m 700 /etc/iranpro-bonding
-if [[ ! -s /etc/iranpro-bonding/token ]];then openssl rand -hex 32 >/etc/iranpro-bonding/token;fi
-chmod 600 /etc/iranpro-bonding/token
-python3 -c 'import sys; assert len(bytes.fromhex(open(sys.argv[1]).read().strip()))==32' /etc/iranpro-bonding/token
 cmd=""; for arg in "${blocked[@]}";do cmd+=" $arg";done
 cat > "$unit" <<UNIT
 [Unit]
@@ -38,8 +36,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 DynamicUser=yes
-LoadCredential=token:/etc/iranpro-bonding/token
-ExecStart=/usr/bin/python3 -s -B /opt/iranpro-bonding/relay.py --listen 127.0.0.1 --port 18443 --token-file %d/token --max-flows 16$cmd
+ExecStart=/usr/bin/python3 -s -B /opt/iranpro-bonding/relay.py --listen 127.0.0.1 --port 18443 --client-path $client_path --max-flows 16$cmd
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes
@@ -67,7 +64,7 @@ done
 if [[ $ok != 1 ]] || ! systemctl is-active --quiet iranpro-bonding; then
   systemctl stop iranpro-bonding || true
   rm -f "$unit";systemctl daemon-reload
-  echo "Relay health failed; unit removed, token retained." >&2;exit 1
+  echo "Relay health failed; unit removed, existing account data retained." >&2;exit 1
 fi
 systemctl enable iranpro-bonding
-echo 'Bond origin verified by local WebSocket upgrade. Configure HAProxy template separately; verify public WSS before app testing. Token remains private.'
+echo 'Bond origin verified by local WebSocket upgrade. Configure HAProxy template separately; verify public WSS before app testing. UUID authentication enabled; validate a real account after panel overlay and restart.'
