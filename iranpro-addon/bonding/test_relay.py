@@ -4,6 +4,8 @@ from relay import Server, MAGIC, UUID_MARKER, CHUNK, HEADER, public_dial, exact,
 from uuid import UUID
 from ws_transport import serve_bond, Reader, Writer, PATH
 from websockets.legacy.client import connect
+from websockets.exceptions import InvalidStatusCode
+METER_KEY="2b"*32
 TOKEN=bytes.fromhex("01"*32)
 
 async def echo(r,w):
@@ -15,7 +17,7 @@ async def echo(r,w):
         if w.can_write_eof():w.write_eof();await w.drain()
     finally:await close(w)
 
-async def tls_edge(backend_port,ctx):
+async def tls_edge(backend_port,ctx,meter_key=None):
     """TLS terminating reverse proxy fixture: HTTP upgrade then bidirectional byte pump."""
     async def handler(r,w):
         upstream=None
@@ -24,6 +26,10 @@ async def tls_edge(backend_port,ctx):
             assert head.startswith(b"GET "+PATH.encode()+b" HTTP/1.1\r\n")
             assert b"upgrade: websocket" in head.lower()
             rr,upstream=await asyncio.open_connection("127.0.0.1",backend_port)
+            if meter_key:
+                # The private edge overwrites (never trusts) user-supplied header.
+                lines=[line for line in head[:-4].split(b"\r\n") if not line.lower().startswith(b"x-iranpro-metered:")]
+                head=b"\r\n".join(lines+[b"X-IranPro-Metered: "+meter_key.encode()])+b"\r\n\r\n"
             upstream.write(head);await upstream.drain()
             async def pump(src,dst):
                 while True:
@@ -102,8 +108,14 @@ async def test(directory):
         auth_calls.append(account)
         return account in (str(user),str(other))
     credential=UUID_MARKER+user.bytes
-    srv=Server(uuid_auth=auth,dial=dial);origin=await serve_bond(srv,"127.0.0.1",0)
-    listener=await tls_edge(origin.sockets[0].getsockname()[1],ctx)
+    srv=Server(uuid_auth=auth,dial=dial,meter_key=METER_KEY);origin=await serve_bond(srv,"127.0.0.1",0)
+    # A directly exposed or old public reverse proxy cannot forward a UUID without the secret.
+    for headers in ({}, {"X-IranPro-Metered":"fake"}, [("X-IranPro-Metered",METER_KEY),("X-IranPro-Metered","fake")]):
+        try:
+            async with connect(f"ws://127.0.0.1:{origin.sockets[0].getsockname()[1]}"+PATH,extra_headers=headers):
+                raise AssertionError("unmetered upgrade succeeded")
+        except InvalidStatusCode as exc:assert exc.status_code==403
+    listener=await tls_edge(origin.sockets[0].getsockname()[1],ctx,METER_KEY)
     port=listener.sockets[0].getsockname()[1]
     async def lane(i,sid,token=credential):
         ws=await connect(f"wss://relay.test:{port}"+PATH,host="127.0.0.1",port=port,ssl=client,server_hostname="relay.test",compression=None)
@@ -144,7 +156,7 @@ async def test(directory):
         try:await public_dial(h,443,set());raise AssertionError(h)
         except ValueError:pass
     listener.close();echo_listener.close();origin.close();await listener.wait_closed();await echo_listener.wait_closed();await origin.wait_closed()
-    print("PASS WSS reverse proxy two-path 1 MiB full-duplex ordered echo, both lanes used, UUID auth, cross-account lane denial, unknown/legacy denial, private/multicast destination rejection")
+    print("PASS metered-only WSS reverse proxy two-path 1 MiB full-duplex ordered echo, both lanes used, UUID auth, cross-account lane denial, unknown/legacy denial, private/multicast destination rejection")
 if __name__=="__main__":
     if len(sys.argv)>2 and sys.argv[1]=="--fixture":asyncio.run(fixture(sys.argv[2]))
     else:
