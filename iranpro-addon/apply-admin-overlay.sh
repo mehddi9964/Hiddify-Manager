@@ -5,11 +5,27 @@ dir="$(cd "$(dirname "$0")" && pwd)"
 panel="${1:-$dir/../services/panel/src}"
 [[ -d "$panel" ]] || { echo "Initialize the pinned Hiddify Panel submodule first";exit 1; }
 [[ "$(git -C "$panel" rev-parse HEAD)" == "1b5e7263d8dfc36f2177adb2b3b8dc579858483b" ]] || { echo "Unsupported submodule revision: update/review IranPro overlay first";exit 1; }
-for patch in "$dir/admin-overlay.patch" "$dir/admin-outbound-overlay.patch"; do
-  if git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
-    echo "$(basename "$patch") already applied"; continue
+full="$dir/admin-bonding-overlay.patch"
+upgrade="$dir/admin-bonding-upgrade.patch"
+if git -C "$panel" apply --reverse --check "$full" >/dev/null 2>&1; then
+  echo "Bonding-only admin overlay already applied"
+elif git -C "$panel" apply --check "$upgrade" >/dev/null 2>&1; then
+  git -C "$panel" apply "$upgrade"
+  echo "Migrated legacy integrated sales UI to Bonding-only"
+else
+  git -C "$panel" apply --check "$full"
+  git -C "$panel" apply "$full"
+fi
+patch="$dir/admin-outbound-overlay.patch"
+fix="$dir/admin-outbound-fixes.patch"
+if git -C "$panel" apply --reverse --check "$fix" >/dev/null 2>&1; then
+  echo "Outbound safety fixes already applied"
+else
+  if ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
+    git -C "$panel" apply --check "$patch"
+    git -C "$panel" apply "$patch"
   fi
-  git -C "$panel" apply --check "$patch"
-  git -C "$panel" apply "$patch"
-done
-echo "IranPro admin overlays applied. Build Admin V2 before restarting the panel; no services restarted."
+  git -C "$panel" apply --check "$fix"
+  git -C "$panel" apply "$fix"
+fi
+echo "IranPro Bonding and Outbounds overlays applied. Build Admin V2 before restarting the panel; no services restarted."
