@@ -117,3 +117,67 @@ python3 -m unittest discover -s iranpro-addon/tests -p 'test*probe*.py' -v
 python3 iranpro-addon/bonding/test_relay.py
 ```
 The native Android source is in the separate Iranpro-one repository. The native integration test there can run against this fork's TLS reverse proxy fixture (see native-bonding/README.md in that repo). Local tests do not establish that production Cloudflare, every provider country, an actual handset, or the user's VPS is reachable. GPL-3.0-or-later.
+
+## Ordinary panel-to-panel Reverse (Iran 3x-ui portal → foreign Hiddify)
+
+This is native Xray VLESS Reverse, not IPB2, not Bonding, and not a sales
+feature. The foreign bridge initiates an outbound connection to the Iranian
+portal; users connect to the normal inbound on 3x-ui. Their selected traffic
+then exits directly through the foreign host. Hiddify's existing users,
+accounting, inbounds and generated configuration remain unchanged. The Iranian
+portal must handle its own user accounting. No additional public port on the
+foreign server is needed.
+
+1. In Cloudflare, create a dedicated DNS A record pointing to the Iranian
+   server, and configure its HTTPS origin/certificate. If using the proxied
+   record, use a supported HTTPS port and a compatible WS or XHTTP origin.
+   Use Full (strict) TLS, and do not disable certificate validation.
+2. On current 3x-ui with native VLESS Reverse (not the removed legacy
+   portals/bridges object), create a dedicated VLESS inbound using either
+   WS/TLS or XHTTP/TLS. Add one dedicated reverse client UUID and set that
+   client's Reverse tag, e.g. `iranpro-reverse-out`.
+   In JSON the client looks like this (the UUID is generated in 3x-ui):
+   ```json
+   {"id":"REPLACE_WITH_DEDICATED_UUID","reverse":{"tag":"iranpro-reverse-out"}}
+   ```
+   Add a routing rule on 3x-ui for only the user inbound(s) intended to use
+   this tunnel, pointing at `iranpro-reverse-out`. For example:
+   ```json
+   {"type":"field","inboundTag":["YOUR_USER_INBOUND_TAG"],"outboundTag":"iranpro-reverse-out"}
+   ```
+   Do not route the callback inbound or existing unrelated users to that tag.
+   Keep the existing default outbound. Check and apply the Iranian config.
+3. On Hiddify outside, with Xray 26.10.31 or newer and geoip.dat installed:
+   ```bash
+   cd /opt/hiddify-manager
+   bash iranpro-addon/setup-reverse.sh iran.example.com 443 /reverse ws
+   # Or use xhttp in place of ws, matching the Iranian inbound exactly.
+   # The script asks for the dedicated UUID without echoing it.
+   systemctl enable --now iranpro-reverse
+   systemctl is-active iranpro-reverse
+   journalctl -u iranpro-reverse -n 40 --no-pager
+   ```
+   The setup only creates a root-only config and a standalone systemd service.
+   It does not start/restart Hiddify, edit its DB, or apply its configs.
+   To change reverse settings, stop only `iranpro-reverse`, rerun the script,
+   then start only that service. The previous config is saved root-only.
+   To disable: `systemctl disable --now iranpro-reverse`.
+4. Test with one temporary Iranian user, check the observed public egress IP
+   is the foreign server, and test that the user's quota changes on Iran.
+   A running service by itself proves neither. Never share the callback UUID.
+   The bridge denies private/reserved destinations, local interface IPs and
+   SMTP TCP ports; for a NAT host also block its public NAT address before
+   using this deployment. The isolated Xray process has no listening inbound.
+   The supported tested core uses `finalRules`, with the equivalent
+   `firewall` included for newer core parsers. WS is deprecated in current
+   Xray; prefer XHTTP when the Iranian origin supports it. The local
+   integration test validates both transports without Cloudflare/TLS on a
+   loopback fixture; both production TLS configurations pass Xray validation.
+   Production Cloudflare routing, quota, and throughput require a real test.
+5. The owner-only IranPro page shows local service status after the normal
+   Admin V2 overlay/build. Installation is via SSH; no privileged web API.
+
+Test locally with:
+```bash
+XRAY_BIN=/path/to/xray python3 iranpro-addon/reverse/test_reverse.py
+```
