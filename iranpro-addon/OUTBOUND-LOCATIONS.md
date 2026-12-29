@@ -11,15 +11,13 @@ take precedence over the global default.
   Normal WARP does not provide free country selection. Accept terms and enable/apply first.
 - Native Tor and Psiphon use Hiddify's existing local SOCKS bridges. They must be
   enabled/applied. Native routes do not enumerate all countries.
-- To test country-specific exits, provision the provider's country-specific SOCKS
-  service on the server/authorized exit, then add it via Add outbound. Name it
-  `Tor DE`, `Psiphon US`, etc.; the UI won't select a named country if observed
-  country differs. The name is a label, not a way to provision a provider.
+- The Psiphon tab lists 31 candidate regions from the [Hiddify app country selector](https://github.com/hiddify/hiddify-app/blob/main/assets/translations/en.i18n.json). Create a region as a disabled custom core outbound with its own `egress_region` and data directory. Enable only the countries needed, apply configurations, then test. The existing core validator rejects an unsupported configuration; a country is selectable as default only after the actual observed country matches. Region availability depends on Psiphon and the installed core version. Do not enable every tunnel on a low-memory production VPS at once.
+- For other country-specific exits, provision the provider's country-specific SOCKS service on the server/authorized exit, then add it via Add outbound. Name it `Tor DE`, etc.; the name is just a label, and the UI will not select it if the observed country differs.
 - Custom core/Xray JSON outbounds can use their existing local SOCKS bridge after
   enabling and applying. Direct and regular SOCKS are also supported.
 - Fastest is a recommendation, not automatic failover. Each probe is a snapshot;
-  rotating exits may change. No automatic provider discovery or installation,
-  country pinning for native Tor/Psiphon, automatic failover or sales-tier mapping
+  rotating exits may change. No automatic provider discovery, all-country tunnel startup,
+  country pinning for the built-in Tor/Psiphon rows, automatic failover or sales-tier mapping
   is supplied by this overlay. Users may set their preferred outbound in Hiddify.
 - Run the overlay installer against the pinned submodule and rebuild Admin V2.
   Live provider connectivity, permissions for WARP interface binding, and the
