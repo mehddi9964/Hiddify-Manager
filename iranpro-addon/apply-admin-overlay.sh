@@ -18,7 +18,8 @@ else
 fi
 patch="$dir/admin-outbound-overlay.patch"
 fix="$dir/admin-outbound-fixes.patch"
-if git -C "$panel" apply --reverse --check "$fix" >/dev/null 2>&1; then
+regions="$dir/admin-psiphon-regions.patch"
+if git -C "$panel" apply --reverse --check "$regions" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$fix" >/dev/null 2>&1; then
   echo "Outbound safety fixes already applied"
 else
   if ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
@@ -41,3 +42,10 @@ if ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
   git -C "$panel" apply "$patch"
 fi
 echo "Metered Bonding health overlay applied."
+
+# The region UI extends the earlier outbound overlay; do not reapply those hunks.
+if ! git -C "$panel" apply --reverse --check "$regions" >/dev/null 2>&1; then
+  git -C "$panel" apply --check "$regions"
+  git -C "$panel" apply "$regions"
+fi
+echo "Psiphon region catalog overlay applied."
