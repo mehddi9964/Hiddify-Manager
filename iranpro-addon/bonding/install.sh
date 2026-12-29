@@ -24,7 +24,7 @@ if ! /usr/bin/python3 -c 'from websockets.legacy.server import serve' >/dev/null
 fi
 /usr/bin/python3 -c 'from websockets.legacy.server import serve'
 install -d -m 755 /opt/iranpro-bonding
-install -m 644 "$src"/{relay.py,ws_transport.py} /opt/iranpro-bonding/
+install -m 644 "$src"/{relay.py,ws_transport.py,check.py} /opt/iranpro-bonding/
 install -d -m 700 /etc/iranpro-bonding
 if [[ ! -s /etc/iranpro-bonding/token ]];then openssl rand -hex 32 >/etc/iranpro-bonding/token;fi
 chmod 600 /etc/iranpro-bonding/token
@@ -61,7 +61,7 @@ if ! systemctl start iranpro-bonding; then
   rm -f "$unit";systemctl daemon-reload;echo "Relay startup failed" >&2;exit 1
 fi
 for i in {1..20};do
-  if ss -H -ltn 'sport = :18443' | grep -q '127.0.0.1:18443'; then ok=1;break;fi
+  if /usr/bin/python3 /opt/iranpro-bonding/check.py >/dev/null 2>&1; then ok=1;break;fi
   sleep 1
 done
 if [[ $ok != 1 ]] || ! systemctl is-active --quiet iranpro-bonding; then
@@ -70,4 +70,4 @@ if [[ $ok != 1 ]] || ! systemctl is-active --quiet iranpro-bonding; then
   echo "Relay health failed; unit removed, token retained." >&2;exit 1
 fi
 systemctl enable iranpro-bonding
-echo 'Bond origin ready on loopback. Configure HAProxy template separately. Token remains private.'
+echo 'Bond origin verified by local WebSocket upgrade. Configure HAProxy template separately; verify public WSS before app testing. Token remains private.'
