@@ -719,6 +719,11 @@ function build_panel_user_ui() {
 # build_panel_ui <panel source dir> [--force]
 # Builds admin + user frontends for a panel source tree (no-op when sources are absent).
 function build_panel_ui() {
+    # The IranPro integration lives in the manager fork, as a checked overlay on the pinned panel submodule.
+    if [ -x "${HIDDIFY_DIR:-/opt/hiddify-manager}/iranpro-addon/apply-admin-overlay.sh" ] && \
+       [ "$(realpath "$1")" = "$(realpath "${HIDDIFY_DIR:-/opt/hiddify-manager}/services/panel/src")" ]; then
+        bash "${HIDDIFY_DIR:-/opt/hiddify-manager}/iranpro-addon/apply-admin-overlay.sh" "$1" || return $?
+    fi
     build_panel_admin_ui "$@" || return $?
     build_panel_user_ui "$@" || return $?
 }

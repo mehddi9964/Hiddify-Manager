@@ -7,7 +7,11 @@ cd "$(dirname "$0")"
 case "${1:-}" in
   panel)
     [[ ! -e /etc/systemd/system/iranpro-panel.service ]] || { echo "Existing sales service: use documented migration/upgrade; no changes made";exit 1; }
-    bash panel/install.sh
+    if [[ -f /opt/iranpro-panel/.env ]] && ! grep -Fxq 'PORT="8081"' /opt/iranpro-panel/.env; then
+      echo "Embedded admin requires sales loopback port 8081; review restored env first";exit 1
+    fi
+    if ss -H -ltn 'sport = :8081' | grep -q .; then echo "Local port 8081 is occupied";exit 1;fi
+    IRANPRO_EMBEDDED=1 bash panel/install.sh
     ;;
   bonding)
     shift

@@ -7,8 +7,21 @@ from connections import PanelError
 
 PANEL_PAGES={'panels-elite':'Elite','panels-eco':'Eco'}
 
+def mount_iranpro(app):
+    import re
+    downstream=app.wsgi_app
+    def mounted(environ,start_response):
+        prefix=environ.get('HTTP_X_IRANPRO_PREFIX','')
+        if prefix and re.fullmatch(r'/[A-Za-z0-9_-]{1,160}/admin/iranpro-sales',prefix):
+            environ['SCRIPT_NAME']=prefix
+        return downstream(environ,start_response)
+    app.wsgi_app=mounted
+
+
 def create_app(store, password_hash, secret, secure=False):
     app=Flask(__name__);app.secret_key=secret
+    app.config['SESSION_COOKIE_NAME']='iranpro_sales_session'
+    mount_iranpro(app)
     app.config.update(MAX_CONTENT_LENGTH=9*1024*1024,SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE='Strict',SESSION_COOKIE_SECURE=secure,PERMANENT_SESSION_LIFETIME=1800)
     failures=defaultdict(deque);lock=threading.Lock()
     def csrf():
@@ -44,11 +57,11 @@ def create_app(store, password_hash, secret, secure=False):
                 q.append(now)
             if check_password_hash(password_hash,request.form.get('password','')):
                 with lock:failures.pop(key,None)
-                session.clear();session.update(admin=True,csrf=secrets.token_urlsafe(32));session.permanent=True;return redirect('/')
+                session.clear();session.update(admin=True,csrf=secrets.token_urlsafe(32));session.permanent=True;return redirect(url_for('dashboard'))
             return render_template('login.html',error='رمز نامعتبر است.'),401
         return render_template('login.html')
     @app.post('/logout')
-    def logout():session.clear();return redirect('/login')
+    def logout():session.clear();return redirect(url_for('login'))
     @app.get('/')
     def dashboard():
         page=request.args.get('page','overview')

@@ -39,7 +39,7 @@ with open('/dev/tty','r') as tty_in, open('/dev/tty','w') as tty:
         tty.write('Password too short.\n')
     token=getpass.getpass('Telegram bot token (optional; empty disables bot): ',stream=tty).strip()
     ids=ask('Telegram admin numeric IDs, comma separated (optional): ')
-    port=ask('Local web port [8081]: ','8081')
+    port='8081' if os.getenv('IRANPRO_EMBEDDED')=='1' else ask('Local web port [8081]: ','8081')
     if not port.isdecimal() or not 1024<=int(port)<=65535:raise SystemExit('Invalid port')
     if not token:ids=''
     if token and (not ids or not all(i.strip().isdigit() and int(i)>0 for i in ids.split(','))):raise SystemExit('Invalid Telegram IDs')

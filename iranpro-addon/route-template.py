@@ -37,6 +37,10 @@ def patch(source: str, domain: str, sales_port: int = 8081, bond_port: int = 184
 {MARK} BACKENDS
 backend iranpro_sales
   mode http
+  http-request del-header X-IranPro-Prefix
+  acl iranpro_public_api path_beg /api/v1/
+  acl iranpro_health path -m str /healthz
+  http-request deny deny_status 404 unless iranpro_public_api or iranpro_health
   http-request set-header X-Forwarded-Proto https
   http-request set-header X-Forwarded-For %[src]
   http-response set-header Strict-Transport-Security max-age=31536000
