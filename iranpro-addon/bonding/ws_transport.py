@@ -1,9 +1,11 @@
 """Binary WebSocket stream adapter using the maintained websockets library."""
-import asyncio, contextlib, http
+import asyncio, contextlib, hmac, http
 from websockets.legacy.server import serve
 from websockets.exceptions import ConnectionClosed
 
 PATH="/iranpro-bonding/v2"
+HEALTH="/iranpro-bonding/health"
+METER_HEADER="X-IranPro-Metered"
 LIMIT=65536
 
 class Reader:
@@ -42,8 +44,16 @@ class Writer:
 
 async def serve_bond(server,host,port,ssl_context=None):
     async def check(path,headers):
+        if path==HEALTH:
+            return http.HTTPStatus.OK,[("Content-Type","text/plain"),("Cache-Control","no-store"),("X-IranPro-Metering","required" if server.meter_key else "disabled")],b"Bonding origin ready\n"
         if path!=PATH:return http.HTTPStatus.NOT_FOUND,[("Content-Type","text/plain")],b"Not found\n"
         if headers.get("Upgrade","").lower()!="websocket":return http.HTTPStatus.UPGRADE_REQUIRED,[("Content-Type","text/plain"),("Upgrade","websocket")],b"WebSocket required\n"
+        # Only the private TLS ingress may add this unguessable server-side header.
+        # It never comes from the client or public CDN. No second billing counter.
+        if server.meter_key:
+            values=headers.get_all(METER_HEADER)
+            if len(values)!=1 or not hmac.compare_digest(values[0].encode("utf-8"),server.meter_key.encode("ascii")):
+                return http.HTTPStatus.FORBIDDEN,[("Cache-Control","no-store")],b"Metered Hiddify route required\n"
         return None
     async def handler(ws,path=None):
         await server.handle(Reader(ws),Writer(ws))
