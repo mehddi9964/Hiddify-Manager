@@ -112,8 +112,8 @@ class Flow:
     done:asyncio.Event=field(default_factory=asyncio.Event)
 
 class Server:
-    def __init__(self,token=None,blocked=(),dial=None,max_flows=MAX_FLOWS,uuid_auth=None):
-        self.token=token;self.uuid_auth=uuid_auth;self.blocked=set(blocked);self.flows={};self.dial=dial or (lambda h,p:public_dial(h,p,self.blocked));self.max_flows=max_flows;self.clients=0
+    def __init__(self,token=None,blocked=(),dial=None,max_flows=MAX_FLOWS,uuid_auth=None,meter_key=None):
+        self.token=token;self.uuid_auth=uuid_auth;self.meter_key=meter_key;self.blocked=set(blocked);self.flows={};self.dial=dial or (lambda h,p:public_dial(h,p,self.blocked));self.max_flows=max_flows;self.clients=0
     async def handle(self,r,w):
         flow=None; sid=None; owner=False; joined=False
         if self.clients>=self.max_flows*2+8:
@@ -203,9 +203,11 @@ class PanelAuth:
 async def main():
     p=argparse.ArgumentParser()
     p.add_argument("--listen",default="127.0.0.1");p.add_argument("--port",type=int,default=18443)
-    p.add_argument("--cert");p.add_argument("--key");p.add_argument("--token-file");p.add_argument("--client-path",help="Hiddify client proxy path segment")
+    p.add_argument("--cert");p.add_argument("--key");p.add_argument("--token-file");p.add_argument("--client-path",help="Hiddify client proxy path segment");p.add_argument("--meter-key-file",help="Private HAProxy metering credential")
     p.add_argument("--blocked",action="append",default=[]);p.add_argument("--max-flows",type=int,default=16)
     a=p.parse_args()
+    meter_key=open(a.meter_key_file).read().strip() if a.meter_key_file else None
+    if a.client_path and (not meter_key or not re.fullmatch(r"[a-f0-9]{64}",meter_key) or a.token_file):raise SystemExit("UUID relay requires the private metered HAProxy route; shared token is not allowed")
     token=bytes.fromhex(open(a.token_file).read().strip()) if a.token_file else None
     if (token is not None and len(token)!=32) or not 1<=a.max_flows<=32 or not (token or a.client_path):raise SystemExit("invalid authentication or flow limit")
     if a.listen not in ("127.0.0.1","::1"):raise SystemExit("origin must listen on loopback")
@@ -214,7 +216,7 @@ async def main():
     if a.cert:
         ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.minimum_version=ssl.TLSVersion.TLSv1_2;ctx.load_cert_chain(a.cert,a.key)
     from ws_transport import serve_bond
-    server=Server(token,a.blocked,max_flows=a.max_flows,uuid_auth=PanelAuth(a.client_path) if a.client_path else None)
+    server=Server(token,a.blocked,max_flows=a.max_flows,uuid_auth=PanelAuth(a.client_path) if a.client_path else None,meter_key=meter_key)
     listener=await serve_bond(server,a.listen,a.port,ctx)
     print("IranPro Bond relay 0.2 WSS origin ready",flush=True)
     async with listener:await listener.serve_forever()
