@@ -1,64 +1,67 @@
-"""Isolated bridge tests using real sales Flask app and stub Hiddify role decorator."""
-import functools,importlib.util,os,pathlib,re,sys,tempfile,threading,types,unittest
-from flask import Flask,Blueprint,g,request,abort
-from werkzeug.serving import make_server
-from werkzeug.security import generate_password_hash
-from cryptography.fernet import Fernet
+"""Owner-only status API, actual local WSS handshake, sales routes absent."""
+import asyncio, functools, importlib.util, os, pathlib, sys, threading, types, unittest
+from flask import Flask, Blueprint, g, request, abort
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/"panel"))
-from app import create_app
-from store import Store
+sys.path.insert(0,str(ROOT/"bonding"))
+from relay import Server
+from ws_transport import serve_bond
+from check import check
 
-class Bridge(unittest.TestCase):
-    def test_owner_bridge_login_and_isolation(self):
+class BondingHealth(unittest.IsolatedAsyncioTestCase):
+    async def test_health_and_role(self):
         src=pathlib.Path(os.environ.get("HIDDIFY_PANEL_SRC",ROOT.parent/"services/panel/src"))
-        bridge_file=src/"hiddifypanel/panel/admin/iranpro_view.py"
-        self.assertTrue(bridge_file.is_file(),"Apply admin overlay first")
+        status_file=src/"hiddifypanel/panel/admin/iranpro_view.py"
         role=types.SimpleNamespace(super_admin="owner")
         def login_required(roles):
             def decorator(fn):
                 @functools.wraps(fn)
                 def protected(*a,**kw):
-                    if request.headers.get("X-Test-Role") not in roles: abort(403)
+                    if request.headers.get("X-Test-Role") not in roles:abort(403)
                     return fn(*a,**kw)
                 return protected
             return decorator
-        modules={"hiddifypanel":types.SimpleNamespace(g=g,hutils=types.SimpleNamespace(node=types.SimpleNamespace(is_child=lambda:False))),"hiddifypanel.auth":types.SimpleNamespace(login_required=login_required),"hiddifypanel.models":types.SimpleNamespace(Role=role)}
+        node=types.SimpleNamespace(is_child=lambda:False)
+        modules={"hiddifypanel":types.SimpleNamespace(g=g,hutils=types.SimpleNamespace(node=node)),
+                 "hiddifypanel.auth":types.SimpleNamespace(login_required=login_required),
+                 "hiddifypanel.models":types.SimpleNamespace(Role=role)}
         saved={k:sys.modules.get(k) for k in modules}
         sys.modules.update(modules)
         try:
-            spec=importlib.util.spec_from_file_location("iranpro_test_bridge",bridge_file)
+            spec=importlib.util.spec_from_file_location("iranpro_test_status",status_file)
             m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
         finally:
             for k,v in saved.items():
                 if v is None:sys.modules.pop(k,None)
                 else:sys.modules[k]=v
-        prefix="/test-admin/admin/iranpro-sales"
+        listener=await serve_bond(Server(bytes.fromhex("01"*32)),"127.0.0.1",0)
+        m.PORT=listener.sockets[0].getsockname()[1]
+        host=Flask(__name__)
+        @host.before_request
+        def before():g.child=types.SimpleNamespace(id=0)
+        bp=Blueprint("admin",__name__,url_prefix="/test-admin/admin")
+        m.register_iranpro_routes(bp);host.register_blueprint(bp)
         owner={"X-Test-Role":"owner"}
-        with tempfile.TemporaryDirectory() as tmp:
-            sale=create_app(Store(tmp+"/test.db",Fernet.generate_key()),generate_password_hash("test-password"),"secret")
-            upstream=make_server("127.0.0.1",0,sale,threaded=True)
-            t=threading.Thread(target=upstream.serve_forever,daemon=True);t.start()
-            m.SALES=f"http://127.0.0.1:{upstream.server_port}"
-            try:
-                host=Flask(__name__)
-                @host.before_request
-                def before():g.proxy_path="test-admin";g.child=types.SimpleNamespace(id=0)
-                bp=Blueprint("admin",__name__,url_prefix="/test-admin/admin")
-                m.register_iranpro_routes(bp);host.register_blueprint(bp)
-                c=host.test_client()
-                self.assertEqual(c.get(prefix+"/").status_code,403)
-                self.assertEqual(c.get(prefix+"/api/v1/plans",headers=owner).status_code,404)
-                self.assertEqual(c.get(prefix+"/",headers=owner).headers["Location"],prefix+"/login")
-                r=c.get(prefix+"/login",headers=owner,base_url="https://example.test")
-                self.assertEqual(r.status_code,200);self.assertEqual(r.headers["X-Frame-Options"],"SAMEORIGIN")
-                self.assertIn("Path="+prefix+"/",r.headers["Set-Cookie"])
-                csrf=re.search(rb'name="csrf" value="([^"]+)"',r.data).group(1).decode()
-                r=c.post(prefix+"/login",headers=owner,base_url="https://example.test",data={"password":"test-password","csrf":csrf})
-                self.assertEqual(r.status_code,302);self.assertEqual(r.headers["Location"],prefix+"/")
-                r=c.get(prefix+"/?page=plans",headers=owner,base_url="https://example.test")
-                self.assertEqual(r.status_code,200);self.assertIn((prefix+"/action").encode(),r.data)
-                self.assertEqual(c.post(prefix+"/action",headers=owner,base_url="https://example.test",data={"op":"plan.save"}).status_code,403)
-                self.assertEqual(c.get("/test-admin/admin/iranpro-status/",headers=owner).json["sales_http_ready"],True)
-            finally:upstream.shutdown();t.join(3)
+        def query(path,headers=None):
+            with host.test_client() as c:return c.get(path,headers=headers)
+        path="/test-admin/admin/iranpro-status/"
+        try:
+            self.assertEqual((await asyncio.to_thread(query,path)).status_code,403)
+            r=await asyncio.to_thread(query,path,owner)
+            self.assertEqual(r.status_code,200)
+            self.assertTrue(r.json["bonding_tcp_ready"])
+            self.assertTrue(r.json["bonding_ws_ready"])
+            self.assertTrue(await asyncio.to_thread(check,"127.0.0.1",m.PORT))
+            self.assertFalse(r.json["public_wss_verified"])
+            self.assertFalse(r.json["app_pair_verified"])
+            self.assertEqual(r.json["protocol"],"IPB2")
+            self.assertEqual(r.headers["Cache-Control"],"no-store")
+            self.assertEqual((await asyncio.to_thread(query,"/test-admin/admin/iranpro-sales/",owner)).status_code,404)
+            node.is_child=lambda:True
+            self.assertEqual((await asyncio.to_thread(query,path,owner)).status_code,403)
+            node.is_child=lambda:False
+            listener.close();await listener.wait_closed()
+            r=await asyncio.to_thread(query,path,owner)
+            self.assertFalse(r.json["bonding_tcp_ready"]);self.assertFalse(r.json["bonding_ws_ready"])
+        finally:
+            listener.close();await listener.wait_closed()
 if __name__=="__main__":unittest.main()
