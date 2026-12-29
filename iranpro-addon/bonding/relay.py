@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """IranPro Bond v1: authenticated two-lane ordered TCP byte-stream relay."""
-import argparse, asyncio, contextlib, hmac, ipaddress, os, re, socket, ssl, struct, logging, time
+import argparse, asyncio, base64, contextlib, hmac, http.client, uuid, ipaddress, os, re, socket, ssl, struct, logging, time
 from dataclasses import dataclass, field
 
 CHUNK=16384
@@ -10,6 +10,7 @@ MAX_FLOWS=16
 IDLE=120
 PORTS={80,443}
 MAGIC=b"IPB2"
+UUID_MARKER=b"IPB2-USER-UUID1!"
 LOG=logging.getLogger("bond")
 _LOG_TIMES={}
 def log(reason):
@@ -105,13 +106,14 @@ async def relay(lanes,dest):
 class Flow:
     host:str
     port:int
+    credential:bytes
     lanes:dict=field(default_factory=dict)
     ready:asyncio.Event=field(default_factory=asyncio.Event)
     done:asyncio.Event=field(default_factory=asyncio.Event)
 
 class Server:
-    def __init__(self,token,blocked=(),dial=None,max_flows=MAX_FLOWS):
-        self.token=token;self.blocked=set(blocked);self.flows={};self.dial=dial or (lambda h,p:public_dial(h,p,self.blocked));self.max_flows=max_flows;self.clients=0
+    def __init__(self,token=None,blocked=(),dial=None,max_flows=MAX_FLOWS,uuid_auth=None):
+        self.token=token;self.uuid_auth=uuid_auth;self.blocked=set(blocked);self.flows={};self.dial=dial or (lambda h,p:public_dial(h,p,self.blocked));self.max_flows=max_flows;self.clients=0
     async def handle(self,r,w):
         flow=None; sid=None; owner=False; joined=False
         if self.clients>=self.max_flows*2+8:
@@ -119,7 +121,12 @@ class Server:
         self.clients+=1
         try:
             if await exact(r,4,8)!=MAGIC:await reject(w,5,"protocol");return
-            if not hmac.compare_digest(await exact(r,32,8),self.token):await reject(w,1,"authentication");return
+            credential=await exact(r,32,8)
+            if credential.startswith(UUID_MARKER):
+                allowed=self.uuid_auth is not None and await self.uuid_auth(str(uuid.UUID(bytes=credential[16:])))
+            else:
+                allowed=self.token is not None and hmac.compare_digest(credential,self.token)
+            if not allowed:await reject(w,1,"authentication");return
             sid=await exact(r,16,8)
             lane=(await exact(r,1,8))[0]
             n=(await exact(r,1,8))[0]
@@ -129,7 +136,10 @@ class Server:
             flow=self.flows.get(sid)
             if flow is None:
                 if len(self.flows)>=self.max_flows:await reject(w,2,"capacity");return
-                flow=Flow(host,port);self.flows[sid]=flow;owner=True
+                if credential.startswith(UUID_MARKER) and sum(hmac.compare_digest(f.credential,credential) for f in self.flows.values())>=4:
+                    await reject(w,2,"account capacity");return
+                flow=Flow(host,port,credential);self.flows[sid]=flow;owner=True
+            if not hmac.compare_digest(flow.credential,credential):await reject(w,1,"authentication");return
             if flow.host!=host or flow.port!=port or lane in flow.lanes:return
             flow.lanes[lane]=(r,w);joined=True
             if len(flow.lanes)==2:flow.ready.set()
@@ -145,7 +155,18 @@ class Server:
                     try:
                         for _,writer in flow.lanes.values():writer.write(b"\x00")
                         await asyncio.gather(*(writer.drain() for _,writer in flow.lanes.values()))
-                        await relay(list(flow.lanes.values()),dest)
+                        if credential.startswith(UUID_MARKER):
+                            async def revalidate():
+                                while True:
+                                    await asyncio.sleep(30)
+                                    if not await self.uuid_auth(str(uuid.UUID(bytes=credential[16:]))):
+                                        return
+                            tasks=[asyncio.create_task(relay(list(flow.lanes.values()),dest)),asyncio.create_task(revalidate())]
+                            try:await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
+                            finally:
+                                for task in tasks:task.cancel()
+                                await asyncio.gather(*tasks,return_exceptions=True)
+                        else:await relay(list(flow.lanes.values()),dest)
                     finally: await close(dest[1])
                 finally:flow.done.set()
             else: await flow.done.wait()
@@ -159,21 +180,41 @@ class Server:
             self.clients-=1
             await close(w)
 
+class PanelAuth:
+    """Fixed loopback request; never place the UUID in a URL or accept redirects."""
+    def __init__(self,client_path):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",client_path):raise ValueError("invalid client path")
+        self.path=f"/{client_path}/api/v2/user/iranpro-bonding/"
+        self.limit=asyncio.Semaphore(8)
+    def check(self,account):
+        conn=http.client.HTTPConnection("127.0.0.1",9000,timeout=3)
+        try:
+            secret=base64.b64encode((account+":").encode("ascii")).decode("ascii")
+            conn.request("GET",self.path,headers={"Authorization":"Basic "+secret,"User-Agent":"IranPro/1.0"})
+            return conn.getresponse().status==204
+        except (OSError,http.client.HTTPException):
+            return False
+        finally:conn.close()
+    async def __call__(self,account):
+        try:
+            async with self.limit:return await asyncio.to_thread(self.check,account)
+        except Exception:return False
+
 async def main():
     p=argparse.ArgumentParser()
     p.add_argument("--listen",default="127.0.0.1");p.add_argument("--port",type=int,default=18443)
-    p.add_argument("--cert");p.add_argument("--key");p.add_argument("--token-file",required=True)
+    p.add_argument("--cert");p.add_argument("--key");p.add_argument("--token-file");p.add_argument("--client-path",help="Hiddify client proxy path segment")
     p.add_argument("--blocked",action="append",default=[]);p.add_argument("--max-flows",type=int,default=16)
     a=p.parse_args()
-    token=bytes.fromhex(open(a.token_file).read().strip())
-    if len(token)!=32 or not 1<=a.max_flows<=32:raise SystemExit("invalid token or flow limit")
+    token=bytes.fromhex(open(a.token_file).read().strip()) if a.token_file else None
+    if (token is not None and len(token)!=32) or not 1<=a.max_flows<=32 or not (token or a.client_path):raise SystemExit("invalid authentication or flow limit")
     if a.listen not in ("127.0.0.1","::1"):raise SystemExit("origin must listen on loopback")
     if bool(a.cert)!=bool(a.key):raise SystemExit("cert and key pair required")
     ctx=None
     if a.cert:
         ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.minimum_version=ssl.TLSVersion.TLSv1_2;ctx.load_cert_chain(a.cert,a.key)
     from ws_transport import serve_bond
-    server=Server(token,a.blocked,max_flows=a.max_flows)
+    server=Server(token,a.blocked,max_flows=a.max_flows,uuid_auth=PanelAuth(a.client_path) if a.client_path else None)
     listener=await serve_bond(server,a.listen,a.port,ctx)
     print("IranPro Bond relay 0.2 WSS origin ready",flush=True)
     async with listener:await listener.serve_forever()
