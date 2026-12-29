@@ -20,10 +20,11 @@ def check(host, port, public=False):
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
-    p.add_argument("--public-domain",help="dedicated HTTPS bonding domain (port 443)")
+    p.add_argument("--public-domain",help="subscription HTTPS bonding domain")
+    p.add_argument("--port",type=int,default=443,help="public WSS port from configuration")
     args=p.parse_args()
     if args.public_domain and not re.fullmatch(r"(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?",args.public_domain):
         p.error("Use a fully qualified domain, no URL or path")
-    ok=check(args.public_domain or "127.0.0.1",443 if args.public_domain else 18443,bool(args.public_domain))
+    ok=check(args.public_domain or "127.0.0.1",args.port if args.public_domain else 18443,bool(args.public_domain))
     print("WebSocket upgrade verified; authenticated pairing not tested." if ok else "WebSocket upgrade failed.")
     sys.exit(0 if ok else 1)
