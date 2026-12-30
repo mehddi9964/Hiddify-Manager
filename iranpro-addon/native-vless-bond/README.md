@@ -88,3 +88,9 @@ Install the fixed helper once as root using `bash iranpro-addon/native-vless-bon
 Iran 3x-ui: build the corresponding `iranpro-integration` branch (Go + React), then install its helper with `bash tools/iranpro/native-vless-bond/install-ui.sh iran`. The native panel session and CSRF protection are required, and the x-ui process must run as root for the fixed helper. Both pages require HTTPS. The Iran page guides creation of two dedicated native inbounds, outputs the local SOCKS/routing snippet, imports the private JSON bundle, starts/stops its standalone connector and tests both TLS paths and the real egress IP. Native inbounds and routing are still edited manually in the panel; no automatic changes to the production Xray configuration are made. Applying native Xray settings may briefly interrupt 3x-ui users. Do not route active users through the bond until the isolated test succeeds.
 
 Never share the bundle or links. This initial UI refuses to overwrite an existing standalone installation. The existing app bonding, Psiphon and legacy tunnel services are not changed. Real WAN validation and a production 3x-ui build are still required.
+
+### Simplified setup
+
+1. Iran: create two dedicated encrypted VLESS WS reverse inbounds and merge the supplied routing snippet into the native configuration (never replace existing rules). Use free, distinct HTTP ports.
+2. Foreign: paste the two links and both public IPv4 addresses, then click setup. It validates, prepares, starts and exports the private peer bundle. If starting fails after preparation, retry Start without overwriting existing files.
+3. Iran: paste the bundle or select the downloaded JSON file and click Connect and test. The connector starts and the real traffic test runs. A green local service is not proof of WAN connectivity. Existing users are not automatically routed through the tunnel.

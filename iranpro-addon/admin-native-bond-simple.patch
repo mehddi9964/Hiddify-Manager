@@ -1,0 +1,175 @@
+--- a/hiddifypanel/admin_v2/src/features/iranpro/views/NativeBondView.vue
++++ b/hiddifypanel/admin_v2/src/features/iranpro/views/NativeBondView.vue
+@@ -1,84 +1,107 @@
+ <script setup lang="ts">
+-import { onMounted, ref } from 'vue'
+-type Result={ok:boolean;configured?:boolean;services?:Record<string,string>;validated?:boolean;bundle?:unknown;error?:string}
+-const links=ref(['',''])
+-const foreignIp=ref('')
+-const iranIp=ref('')
+-const busy=ref(false)
+-const configured=ref(false)
+-const services=ref<Record<string,string>>({})
+-const notice=ref('')
+-const error=ref('')
+-const bundle=ref('')
+-async function act(action:string){
+-  if(busy.value)return
+-  if(action==='stop'&&!window.confirm('فقط سرویس ریورس باندینگ متوقف شود؟'))return
+-  const match=window.location.pathname.match(/^\/([^/]+)\/admin\/v2(?:\/|$)/)
+-  if(!match){error.value='مسیر پنل یافت نشد';return}
+-  busy.value=true;error.value='';notice.value=''
+-  try{
+-    const body=['validate','prepare'].includes(action)?{action,links:links.value.map(x=>x.trim()),foreign_ip:foreignIp.value.trim(),iran_ip:iranIp.value.trim()}:{action}
+-    const res=await fetch('/'+match[1]+'/admin/iranpro-native-bond/',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-IranPro-Bond':'1'},body:JSON.stringify(body)})
+-    const data:Result=await res.json()
+-    if(!res.ok||!data.ok)throw Error(data.error||'عملیات ناموفق')
+-    if(data.services)services.value=data.services
+-    if(data.configured!==undefined)configured.value=data.configured
+-    if(data.bundle){bundle.value=JSON.stringify(data.bundle);notice.value='بسته محرمانه را فقط در پنل ثنایی وارد کنید.'}
+-    else if(action==='validate')notice.value='ساختار توسط Xray تأیید شد؛ ارتباط هنوز تست نشده است.'
+-    else if(action==='prepare'){links.value=['',''];notice.value='کانفیگ مستقل ذخیره شد؛ هنوز شروع نشده است.'}
+-    else if(action!=='status')notice.value='وضعیت سرویس به‌روز شد؛ اتصال واقعی را از سمت ایران تست کنید.'
+-  }catch(e){error.value=e instanceof Error?e.message:'خطای ارتباط'}
+-  finally{busy.value=false}
++import { computed, onMounted, ref } from 'vue'
++type Result = { ok: boolean; configured?: boolean; services?: Record<string, string>; bundle?: unknown; error?: string }
++const links = ref(['', ''])
++const foreignIp = ref('')
++const iranIp = ref('')
++const busy = ref(false)
++const loaded = ref(false)
++const configured = ref(false)
++const services = ref<Record<string, string>>({})
++const error = ref('')
++const notice = ref('')
++const bundle = ref('')
++const running = computed(() => Object.keys(services.value).length === 2 && Object.values(services.value).every(x => x === 'active'))
++const ready = computed(() => links.value.every(x => x.trim().startsWith('vless://')) && !!foreignIp.value.trim() && !!iranIp.value.trim())
++async function request(action: string) {
++  const match = window.location.pathname.match(/^\/([^/]+)\/admin\/v2(?:\/|$)/)
++  if (!match) throw Error('مسیر پنل یافت نشد')
++  const body = action === 'prepare' ? { action, links: links.value.map(x => x.trim()), foreign_ip: foreignIp.value.trim(), iran_ip: iranIp.value.trim() } : { action }
++  const res = await fetch('/' + match[1] + '/admin/iranpro-native-bond/', {
++    method: 'POST', credentials: 'same-origin', cache: 'no-store',
++    headers: { 'Content-Type': 'application/json', 'X-IranPro-Bond': '1' }, body: JSON.stringify(body),
++  })
++  const data: Result = await res.json()
++  if (!res.ok || !data.ok) throw Error(data.error || 'عملیات ناموفق')
++  if (data.services) services.value = data.services
++  if (data.configured !== undefined) { configured.value = data.configured; loaded.value = true }
++  if (data.bundle) bundle.value = JSON.stringify(data.bundle)
+ }
+-function download(){
+-  const url=URL.createObjectURL(new Blob([bundle.value],{type:'application/json'}))
+-  const a=document.createElement('a');a.href=url;a.download='iranpro-native-bond-peer.json';a.click();URL.revokeObjectURL(url)
++async function act(action: string) {
++  if (busy.value) return
++  if (action === 'stop' && !window.confirm('فقط ریورس باندینگ متوقف شود؟')) return
++  busy.value = true; error.value = ''; notice.value = ''
++  try {
++    if (action === 'setup') {
++      await request('prepare')
++      links.value = ['', '']
++      await request('start')
++      await request('export')
++      notice.value = 'بسته را در پنل ثنایی وارد کنید.'
++    } else {
++      await request(action)
++      if (action === 'start') notice.value = 'سرویس شروع شد؛ تست واقعی را در ثنایی انجام دهید.'
++    }
++  } catch (e) {
++    error.value = e instanceof Error ? e.message : 'خطای ارتباط'
++    if (action === 'setup') { try { await request('status') } catch { /* retain original error */ } }
++  } finally { busy.value = false }
+ }
+-onMounted(()=>act('status'))
++async function copy() {
++  try { await navigator.clipboard.writeText(bundle.value); notice.value = 'بسته کپی شد.' }
++  catch { error.value = 'کپی نشد؛ بسته را دانلود کنید.' }
++}
++function download() {
++  const url = URL.createObjectURL(new Blob([bundle.value], { type: 'application/json' }))
++  const a = document.createElement('a'); a.href = url; a.download = 'iranpro-native-bond-peer.json'; a.click(); URL.revokeObjectURL(url)
++}
++onMounted(() => act('status'))
+ </script>
+ <template>
+   <div class="bond-page" dir="rtl">
+-    <h2>ریورس باندینگ پنل به پنل</h2>
+-    <p>سمت خارج · دو کانفیگ VLESS Reverse رمزگذاری‌شده روی WebSocket و دو پورت HTTP متفاوت کلودفلر</p>
++    <h2>ریورس باندینگ · سرور خارج</h2>
+     <div class="bond-panel">
+-      <h3>تنظیم اتصال</h3>
+-      <label>لینک مسیر اول<textarea v-model="links[0]" dir="ltr" rows="3" autocomplete="off" spellcheck="false" :disabled="configured||busy" /></label>
+-      <label>لینک مسیر دوم<textarea v-model="links[1]" dir="ltr" rows="3" autocomplete="off" spellcheck="false" :disabled="configured||busy" /></label>
++      <div class="bond-head"><strong>وضعیت</strong><span :class="running ? 'good' : ''">{{ !loaded ? 'نامشخص' : running ? 'سرویس روشن' : configured ? 'آماده / متوقف' : 'تنظیم نشده' }}</span></div>
++      <p v-if="running">اتصال واقعی هنوز باید از سمت ایران تست شود.</p>
++      <p v-if="busy" role="status">در حال انجام عملیات...</p>
++      <div v-if="error" role="alert" class="bond-error">{{ error }}</div>
++      <p v-if="notice" role="status">{{ notice }}</p>
++    </div>
++    <div v-if="loaded && !configured" class="bond-panel">
++      <h3>۱. دو لینک ثنایی را وارد کنید</h3>
++      <label>کانفیگ اول<textarea v-model="links[0]" placeholder="vless://..." dir="ltr" rows="2" autocomplete="off" spellcheck="false" :disabled="busy" /></label>
++      <label>کانفیگ دوم<textarea v-model="links[1]" placeholder="vless://..." dir="ltr" rows="2" autocomplete="off" spellcheck="false" :disabled="busy" /></label>
+       <div class="bond-fields">
+-        <label>IPv4 عمومی خارج<input v-model="foreignIp" dir="ltr" :disabled="configured||busy" /></label>
+-        <label>IPv4 عمومی ایران<input v-model="iranIp" dir="ltr" :disabled="configured||busy" /></label>
+-      </div>
+-      <div class="bond-actions">
+-        <button :disabled="busy||!links.every(x=>x.trim())" @click="act('validate')">اعتبارسنجی Xray</button>
+-        <button :disabled="busy||configured||!links.every(x=>x.trim())||!foreignIp||!iranIp" @click="act('prepare')">ذخیره تنظیمات مستقل</button>
++        <label>IP سرور خارج<input v-model="foreignIp" placeholder="IPv4" dir="ltr" :disabled="busy" /></label>
++        <label>IP سرور ایران<input v-model="iranIp" placeholder="IPv4" dir="ltr" :disabled="busy" /></label>
+       </div>
+-      <p v-if="configured">تنظیمات موجود با این صفحه بازنویسی نمی‌شود.</p>
++      <button :disabled="busy || !ready" @click="act('setup')">راه‌اندازی و دریافت بسته اتصال</button>
++      <small>کانفیگ‌ها خودکار اعتبارسنجی می‌شوند. هسته کاربران تغییر نمی‌کند.</small>
+     </div>
+-    <div class="bond-panel">
+-      <h3>بسته اتصال ایران</h3>
+-      <button :disabled="busy||!configured" @click="act('export')">دریافت بسته محرمانه</button>
+-      <div v-if="bundle">
+-        <textarea :value="bundle" readonly dir="ltr" rows="4" spellcheck="false" />
+-        <div class="bond-actions"><button @click="download">دانلود JSON</button><button @click="bundle=''">پنهان کردن</button></div>
++    <div v-if="configured" class="bond-panel">
++      <h3>۲. بسته اتصال را به ثنایی بدهید</h3>
++      <button v-if="!bundle" :disabled="busy" @click="act('export')">دریافت بسته اتصال</button>
++      <div v-else>
++        <div class="bond-actions"><button :disabled="busy" @click="copy">کپی بسته</button><button @click="download">دانلود فایل</button><button @click="bundle = ''">پنهان کردن</button></div>
++        <small>این بسته محرمانه است. فقط در پنل ثنایی خود وارد کنید.</small>
+       </div>
++      <p>پس از وارد کردن بسته در ایران، دکمه تست اتصال ثنایی را بزنید.</p>
++      <button v-if="!running" :disabled="busy" @click="act('start')">شروع سرویس</button>
+     </div>
+-    <div class="bond-panel">
+-      <h3>وضعیت سرویس‌های مستقل</h3>
+-      <p v-for="(value,key) in services" :key="key" dir="ltr">{{key}}: {{value}}</p>
++    <details class="bond-panel">
++      <summary>تنظیمات پیشرفته و وضعیت سرویس</summary>
++      <p>ارتباط بیرونی WS بدون TLS است؛ رمزگذاری VLESS و حفاظت داخلی بسته برقرار است.</p>
++      <p v-for="(value, key) in services" :key="key" dir="ltr">{{ key }}: {{ value }}</p>
+       <div class="bond-actions">
+         <button :disabled="busy" @click="act('status')">به‌روزرسانی وضعیت</button>
+-        <button :disabled="busy||!configured" @click="act('start')">شروع ریورس</button>
+-        <button :disabled="busy||!configured" @click="act('stop')">توقف ریورس</button>
++        <button :disabled="busy || !configured || !Object.values(services).some(x => x === 'active')" @click="act('stop')">توقف ریورس</button>
+       </div>
+-      <p>این سرویس مستقل است و تنظیمات هسته کاربران، سایفون و باندینگ اپ را تغییر نمی‌دهد.</p>
+-    </div>
+-    <p v-if="error" role="alert" class="bond-error">{{error}}</p>
+-    <p v-if="notice" role="status">{{notice}}</p>
++    </details>
+   </div>
+ </template>
+ <style scoped>
+-.bond-page{max-width:950px;margin:auto}.bond-panel{border:1px solid var(--p-content-border-color);border-radius:12px;padding:20px;margin:16px 0;background:var(--p-content-background)}
+-.bond-panel label{display:flex;flex-direction:column;gap:8px;margin:12px 0}.bond-panel textarea,.bond-panel input{padding:10px;border:1px solid var(--p-content-border-color);background:var(--p-content-background);color:var(--p-text-color);border-radius:6px;width:100%;font-size:14px}
+-.bond-fields,.bond-actions{display:flex;gap:12px;flex-wrap:wrap}.bond-fields label{flex:1;min-width:170px}.bond-actions{margin-top:12px}
+-button{border:1px solid var(--p-content-border-color);border-radius:6px;background:var(--p-primary-color);color:var(--p-primary-contrast-color);padding:10px 14px;cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}.bond-error{color:#dc2626}
++.bond-page{max-width:760px;margin:auto}.bond-panel{border:1px solid var(--p-content-border-color);border-radius:12px;padding:20px;margin:12px 0;background:var(--p-content-background)}
++.bond-panel label{display:flex;flex-direction:column;gap:8px;margin:12px 0}.bond-panel textarea,.bond-panel input{padding:10px;border:1px solid var(--p-content-border-color);background:var(--p-content-background);color:var(--p-text-color);border-radius:6px;width:100%;font-size:14px;box-sizing:border-box}
++.bond-head,.bond-fields,.bond-actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.bond-head{justify-content:space-between}.bond-fields label{flex:1;min-width:145px}.bond-actions{margin-top:12px}
++button{border:1px solid var(--p-content-border-color);border-radius:6px;background:var(--p-primary-color);color:var(--p-primary-contrast-color);padding:10px 14px;cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}.bond-error{color:#dc2626}.good{color:#16a34a}small{display:block;margin-top:8px}summary{cursor:pointer}
+ </style>

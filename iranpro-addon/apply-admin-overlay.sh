@@ -7,8 +7,21 @@ dir="$(cd "$(dirname "$0")" && pwd)"
 panel="${1:-$dir/../services/panel/src}"
 [[ -d "$panel" ]] || { echo "Initialize the pinned Hiddify Panel submodule first";exit 1; }
 [[ "$(git -C "$panel" rev-parse HEAD)" == "1b5e7263d8dfc36f2177adb2b3b8dc579858483b" ]] || { echo "Unsupported submodule revision: update/review IranPro overlay first";exit 1; }
+# Apply the UI-only simplification after the original native bond overlay.
+simple_patch="$dir/admin-native-bond-simple.patch"
+apply_simple_bond() {
+  if ! git -C "$panel" apply --reverse --check "$simple_patch" >/dev/null 2>&1; then
+    git -C "$panel" apply --check "$simple_patch"
+    git -C "$panel" apply "$simple_patch"
+  fi
+}
+if git -C "$panel" apply --reverse --check "$simple_patch" >/dev/null 2>&1; then
+  echo "Simple native bond UI already applied"
+  exit 0
+fi
 # The final overlay modifies the menu context used by earlier patches.
 if git -C "$panel" apply --reverse --check "$dir/admin-native-bond.patch" >/dev/null 2>&1; then
+  apply_simple_bond
   echo "IranPro native bond overlay already applied"
   exit 0
 fi
@@ -19,6 +32,7 @@ if git -C "$panel" apply --reverse --check "$dir/admin-independent-xray.patch" >
     git -C "$panel" apply --check "$patch"
     git -C "$panel" apply "$patch"
   fi
+  apply_simple_bond
   echo "Native dual VLESS bond admin overlay applied; no services restarted."
   exit 0
 fi
@@ -134,4 +148,5 @@ if ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
   git -C "$panel" apply --check "$patch"
   git -C "$panel" apply "$patch"
 fi
-echo "Native dual VLESS bond admin overlay applied; no services restarted."
+apply_simple_bond
+  echo "Native dual VLESS bond admin overlay applied; no services restarted."
