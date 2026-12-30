@@ -10,6 +10,7 @@ import tempfile
 import unittest
 import uuid
 from config import config, TAG
+from control import stats_config
 
 def port():
     with socket.socket() as sock:
@@ -79,6 +80,7 @@ class TestReverse(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(transport=transport),tempfile.TemporaryDirectory() as d:
                     base=Path(d)
                     c=config("iran.example.com",80 if encrypted else 443,uid,"/reverse",transport,security="none" if encrypted else "tls",encryption=encryption)
+                    stats=port(); c=stats_config(c,stats)
                     prod=base/"production.json";prod.write_text(json.dumps(c))
                     subprocess.run([binary,"run","-test","-c",prod],env=env,check=True,capture_output=True,timeout=10)
                     o=c["outbounds"][2]
@@ -101,6 +103,10 @@ class TestReverse(unittest.IsolatedAsyncioTestCase):
                             try:
                                 got=await asyncio.wait_for(through_socks(proxy,dest,payload),3)
                                 self.assertEqual(got,payload)
+                                q=subprocess.check_output([binary,"api","statsquery",f"--server=127.0.0.1:{stats}","-pattern","outbound>>>reverse-public-egress>>>traffic>>>"],env=env,text=True,timeout=4)
+                                counters={r["name"]:int(r["value"]) for r in json.loads(q)["stat"]}
+                                for direction in ("uplink","downlink"):
+                                    self.assertGreaterEqual(counters["outbound>>>reverse-public-egress>>>traffic>>>"+direction],len(payload))
                                 print("PASS native reverse",transport,"encrypted" if encrypted else "fixture",len(got),"bytes")
                                 break
                             except (OSError,asyncio.TimeoutError,asyncio.IncompleteReadError,AssertionError):

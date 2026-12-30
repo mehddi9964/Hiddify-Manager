@@ -9,7 +9,7 @@ panel="${1:-$dir/../services/panel/src}"
 [[ "$(git -C "$panel" rev-parse HEAD)" == "1b5e7263d8dfc36f2177adb2b3b8dc579858483b" ]] || { echo "Unsupported submodule revision: update/review IranPro overlay first";exit 1; }
 full="$dir/admin-bonding-overlay.patch"
 upgrade="$dir/admin-bonding-upgrade.patch"
-if git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$dir/admin-tunnel-candidate.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$dir/admin-tunnel-monitor.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$dir/admin-tunnel-encryption.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$dir/admin-tunnel.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$dir/admin-reverse.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$dir/admin-metering-overlay.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$dir/admin-subscription-bonding.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$full" >/dev/null 2>&1; then
+if git -C "$panel" apply --reverse --check "$dir/admin-tunnel-connection.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$dir/admin-tunnel-candidate.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$dir/admin-tunnel-monitor.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$dir/admin-tunnel-encryption.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$dir/admin-tunnel.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$dir/admin-reverse.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$dir/admin-metering-overlay.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$dir/admin-subscription-bonding.patch" >/dev/null 2>&1 || git -C "$panel" apply --reverse --check "$full" >/dev/null 2>&1; then
   echo "Bonding-only admin overlay already applied"
 elif git -C "$panel" apply --check "$upgrade" >/dev/null 2>&1; then
   git -C "$panel" apply "$upgrade"
@@ -33,13 +33,13 @@ else
 fi
 echo "IranPro Bonding and Outbounds overlays applied. Build Admin V2 before restarting the panel; no services restarted."
 patch="$dir/admin-subscription-bonding.patch"
-if ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-candidate.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-monitor.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-encryption.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-reverse.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-metering-overlay.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
+if ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-connection.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-candidate.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-monitor.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-encryption.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-reverse.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-metering-overlay.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
   git -C "$panel" apply --check "$patch"
   git -C "$panel" apply "$patch"
 fi
 echo "Subscription UUID authentication overlay applied."
 patch="$dir/admin-metering-overlay.patch"
-if ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-candidate.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-monitor.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-encryption.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-reverse.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
+if ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-connection.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-candidate.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-monitor.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-encryption.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-reverse.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
   git -C "$panel" apply --check "$patch"
   git -C "$panel" apply "$patch"
 fi
@@ -54,43 +54,50 @@ echo "Psiphon region catalog overlay applied."
 
 # Ordinary native VLESS reverse, independent of app Bonding.
 patch="$dir/admin-reverse.patch"
-if ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-candidate.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-monitor.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-encryption.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
+if ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-connection.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-candidate.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-monitor.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-encryption.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
   git -C "$panel" apply --check "$patch"
   git -C "$panel" apply "$patch"
 fi
 echo "Ordinary Reverse setup/status overlay applied."
 
 patch="$dir/admin-tunnel.patch"
-if ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-candidate.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-monitor.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-encryption.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
+if ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-connection.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-candidate.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-monitor.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-encryption.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
   git -C "$panel" apply --check "$patch"
   git -C "$panel" apply "$patch"
 fi
 echo "Standalone Tunnel management overlay applied."
 
 patch="$dir/admin-tunnel-encryption.patch"
-if ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-candidate.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-monitor.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
+if ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-connection.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-candidate.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-monitor.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
   git -C "$panel" apply --check "$patch"
   git -C "$panel" apply "$patch"
 fi
 echo "Native encrypted VLESS link import UI overlay applied."
 
 patch="$dir/admin-tunnel-monitor.patch"
-if ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-candidate.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
+if ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-connection.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-candidate.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
   git -C "$panel" apply --check "$patch"
   git -C "$panel" apply "$patch"
 fi
 echo "Authenticated reverse monitoring overlay applied."
 
 patch="$dir/admin-tunnel-candidate.patch"
-if ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
+if ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-connection.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-ping.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
   git -C "$panel" apply --check "$patch"
   git -C "$panel" apply "$patch"
 fi
 echo "Isolated candidate reverse test overlay applied."
 
 patch="$dir/admin-tunnel-ping.patch"
-if ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
+if ! git -C "$panel" apply --reverse --check "$dir/admin-tunnel-connection.patch" >/dev/null 2>&1 && ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
   git -C "$panel" apply --check "$patch"
   git -C "$panel" apply "$patch"
 fi
 echo "Manual TCP ping UI overlay applied."
+
+patch="$dir/admin-tunnel-connection.patch"
+if ! git -C "$panel" apply --reverse --check "$patch" >/dev/null 2>&1; then
+  git -C "$panel" apply --check "$patch"
+  git -C "$panel" apply "$patch"
+fi
+echo "Manual Reverse connection test overlay applied."

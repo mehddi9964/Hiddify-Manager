@@ -1,0 +1,118 @@
+--- a/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelView.vue
++++ b/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelView.vue
+@@ -1,13 +1,20 @@
+ <script setup lang="ts">
+ import { computed, onMounted, ref } from 'vue'
+ type Ping={ok:boolean;ms?:number;reason?:string}
+-type Status={ok:boolean;installed?:boolean;configured?:boolean;state?:string;domain?:string;port?:number;transport?:string;error?:string;ping?:Ping}
++type Connection={ok:boolean;config_valid?:boolean;tcp_ms?:number;ws_ms?:number;http_status?:number;tls?:boolean;reason?:string;flow?:{state:string;up?:number;down?:number}}
++type Status={ok:boolean;installed?:boolean;configured?:boolean;state?:string;domain?:string;port?:number;transport?:string;error?:string;ping?:Ping;connection?:Connection}
+ const tab=ref<'bridge'|'portal'>('bridge')
+ const status=ref<Status|null>(null)
+ const link=ref('')
+ const inputPing=ref<Ping|null>(null)
+ const savedPing=ref<Ping|null>(null)
+ const testedLink=ref('')
++const inputTest=ref<Connection|null>(null)
++const savedTest=ref<Connection|null>(null)
++const testRaw=ref('')
++const visibleTest=computed(()=>testRaw.value===link.value.trim()?inputTest.value:null)
++const transportLabel=(r:Connection)=>r.ok?'WebSocket تأیید شد · '+r.ws_ms+' ms':({dns:'خطای DNS',address:'آدرس غیرمجاز',connect:'اتصال TCP ناموفق',tls:'خطای TLS',alpn:'ALPN ناسازگار با WebSocket',websocket:'بدون پاسخ WebSocket',upgrade:'پاسخ WebSocket نامعتبر',response:'پاسخ ناقص',timeout:'پایان مهلت تست',unavailable:'تست در دسترس نیست','xhttp-unverified':'اتصال XHTTP هنوز تأیید نشده'}[r.reason??'']??'ناموفق')
++const flowLabel=(r:Connection)=>({observed:'ترافیک واقعی دوطرفه Reverse مشاهده شد',partial:'ترافیک یک‌طرفه مشاهده شد؛ اتصال کامل تأیید نشد','no-traffic':'در ۳ ثانیه ترافیکی مشاهده نشد؛ اتصال کامل تأیید نشد','not-active':'Reverse فعال نیست؛ احراز هویت تأیید نشد',different:'این کانفیگ روی سرویس فعال نیست؛ احراز هویت تأیید نشد','not-enabled':'آمار بومی در کانفیگ فعلی فعال نیست؛ با ذخیره بعدی فعال می‌شود','no-data':'آمار در دسترس نیست؛ اتصال کامل تأیید نشد',changed:'وضعیت سرویس حین تست تغییر کرد'}[r.flow?.state??'']??'اتصال کامل تأیید نشد')
+ const visiblePing=computed(()=>testedLink.value===link.value.trim()?inputPing.value:null)
+ const pingLabel=(p:Ping|null)=>!p?'—':p.ok?p.ms+' ms':({dns:'خطای DNS',address:'آدرس غیرمجاز',connect:'عدم پاسخ مقصد',timeout:'پایان مهلت',unavailable:'تست در دسترس نیست'}[p.reason??'']??'ناموفق')
+ const busy=ref(false)
+@@ -28,12 +35,14 @@
+ const route= computed(()=>JSON.stringify({type:'field',inboundTag:[inboundTag.value],outboundTag:'iranpro-reverse-out'},null,2))
+ const client= computed(()=>JSON.stringify({id:portalUuid.value||'UUID_FROM_3X_UI',reverse:{tag:'iranpro-reverse-out'}},null,2))
+ const stateLabel=computed(()=>({active:'در حال اجرا',inactive:'متوقف',failed:'خطا',activating:'در حال راه‌اندازی'}[status.value?.state??'']??'نامشخص'))
+-async function control(action:'status'|'save'|'start'|'stop'|'ping'|'ping-saved'){
++async function control(action:'status'|'save'|'start'|'stop'|'ping'|'ping-saved'|'test'|'test-saved'){
+   if(busy.value)return
+   if(action==='save'&&status.value?.state==='active'&&!window.confirm('ذخیره کانفیگ جدید ممکن است کاربران تانل فعال را لحظه‌ای قطع کند. ادامه؟'))return
+   const raw=link.value.trim()
+   if(action==='ping'){testedLink.value=raw;inputPing.value=null}
+   if(action==='ping-saved')savedPing.value=null
++  if(action==='test'){testRaw.value=raw;inputTest.value=null}
++  if(action==='test-saved')savedTest.value=null
+   const match=window.location.pathname.match(/^\/([^/]+)\/admin\/v2(?:\/|$)/)
+   if(!match){error.value='مسیر پنل یافت نشد.';return}
+   busy.value=true;error.value='';message.value=''
+@@ -41,7 +50,7 @@
+     const options:RequestInit={credentials:'same-origin',cache:'no-store'}
+     if(action!=='status'){
+       options.method='POST';options.headers={'Content-Type':'application/json','X-IranPro-Tunnel':'1'}
+-      options.body=JSON.stringify(action==='save'||action==='ping'?{action,link:raw}:action==='ping-saved'?{action:'ping'}:{action})
++      options.body=JSON.stringify(action==='save'||action==='ping'||action==='test'?{action,link:raw}:action==='ping-saved'?{action:'ping'}:action==='test-saved'?{action:'test'}:{action})
+     }
+     const response=await fetch('/'+match[1]+'/admin/iranpro-tunnel/',options)
+     const result:Status=await response.json()
+@@ -52,8 +61,15 @@
+       else savedPing.value=result.ping
+       return
+     }
++    if(action==='test'||action==='test-saved'){
++      if(!result.connection)throw Error('نتیجه تست دریافت نشد')
++      if(action==='test')inputTest.value=result.connection
++      else savedTest.value=result.connection
++      return
++    }
+     status.value=result
+-    if(action==='save'){link.value='';savedPing.value=null;message.value='پیکربندی ذخیره شد.'}
++    if(action==='save'){link.value='';savedPing.value=null;savedTest.value=null;inputTest.value=null;message.value='پیکربندی ذخیره شد.'}
++    if(action==='start'||action==='stop')savedTest.value=null
+     if(action==='stop')message.value='سرویس Reverse متوقف شد.'
+   }catch(e){error.value=e instanceof Error?e.message:'دسترسی به سرویس ممکن نیست.'}finally{busy.value=false}
+ }
+@@ -75,8 +91,16 @@
+         <button class="primary" :disabled="busy||!link.trim()||status?.installed===false" @click="control('save')">{{busy?'در حال بررسی…':'ذخیره و اتصال'}}</button>
+         <div class="actions ping-row">
+           <button :disabled="busy||!link.trim()||status?.installed===false" @click="control('ping')"><i class="pi pi-bolt"/> پینگ کانفیگ</button>
++          <button :disabled="busy||!link.trim()||status?.installed===false" @click="control('test')"><i class="pi pi-check-circle"/> تست اتصال کانفیگ</button>
+           <strong v-if="visiblePing" class="ping-value" :class="visiblePing.ok?'success':'notice'" role="status">{{pingLabel(visiblePing)}}</strong>
+         </div>
++        <div v-if="visibleTest" class="test-result" role="status">
++          <div class="success">ساختار کانفیگ: معتبر (Xray)</div>
++          <div :class="visibleTest.ok?'success':'notice'">{{transportLabel(visibleTest)}}<span v-if="visibleTest.http_status"> · HTTP {{visibleTest.http_status}}</span></div>
++          <div v-if="visibleTest.tcp_ms">TCP: {{visibleTest.tcp_ms}} ms<span v-if="visibleTest.tls"> · TLS معتبر</span></div>
++          <div :class="visibleTest.flow?.state==='observed'?'success':'notice'">{{flowLabel(visibleTest)}}</div>
++          <div v-if="visibleTest.flow?.up!==undefined">ترافیک نمونه: ارسال {{visibleTest.flow.up}} B / دریافت {{visibleTest.flow.down}} B</div>
++        </div>
+         <p>پینگ TCP به دامنه و پورت Portal؛ بدون ذخیره، تغییر تانل یا نصب عامل. پاسخ پینگ به تنهایی اثبات احراز هویت Reverse نیست.</p>
+         <p v-if="status?.installed===false" class="notice">ابتدا کنترل‌کننده را یک بار روی سرور نصب کنید: <code dir="ltr">bash /opt/hiddify-manager/iranpro-addon/install-reverse-ui.sh</code></p>
+       </section>
+@@ -84,7 +108,15 @@
+         <h3>وضعیت Reverse</h3>
+         <span class="state" :class="{live:status?.state==='active'}">{{stateLabel}}</span>
+         <dl><dt>دامنه ایران</dt><dd dir="ltr">{{status?.domain||'—'}}</dd><dt>پورت</dt><dd>{{status?.port||'—'}}</dd><dt>انتقال</dt><dd>{{status?.transport||'—'}}</dd><dt>پینگ مقصد</dt><dd :class="savedPing?.ok?'success':''">{{pingLabel(savedPing)}}</dd></dl>
+-        <div class="actions"><button :disabled="busy||!status?.configured" @click="control('ping-saved')"><i class="pi pi-bolt"/> پینگ</button><button :disabled="busy||!status?.configured||status?.state==='active'" @click="control('start')">راه‌اندازی</button><button :disabled="busy||!status?.configured" @click="control('stop')">توقف</button></div>
++        <div class="actions"><button :disabled="busy||!status?.configured" @click="control('ping-saved')"><i class="pi pi-bolt"/> پینگ</button><button :disabled="busy||!status?.configured" @click="control('test-saved')">تست اتصال فعال</button><button :disabled="busy||!status?.configured||status?.state==='active'" @click="control('start')">راه‌اندازی</button><button :disabled="busy||!status?.configured" @click="control('stop')">توقف</button></div>
++        <div v-if="savedTest" class="test-result" role="status">
++          <div class="success">ساختار کانفیگ: معتبر (Xray)</div>
++          <div :class="savedTest.ok?'success':'notice'">{{transportLabel(savedTest)}}<span v-if="savedTest.http_status"> · HTTP {{savedTest.http_status}}</span></div>
++          <div v-if="savedTest.tcp_ms">TCP: {{savedTest.tcp_ms}} ms<span v-if="savedTest.tls"> · TLS معتبر</span></div>
++          <div :class="savedTest.flow?.state==='observed'?'success':'notice'">{{flowLabel(savedTest)}}</div>
++          <div v-if="savedTest.flow?.up!==undefined">ترافیک نمونه: ارسال {{savedTest.flow.up}} B / دریافت {{savedTest.flow.down}} B</div>
++        </div>
++        <p>برای تأیید ترافیک واقعی، هنگام تست با یک کاربر ثنایی از مسیر Reverse اینترنت استفاده کنید. تست، سرویس را راه‌اندازی یا ری‌استارت نمی‌کند. پاسخ WebSocket به تنهایی تأیید UUID یا رمزنگاری نیست.</p>
+         <p>خروجی مستقیم سرور خارج است. کاربران و Core اصلی هیدیفای تغییر نمی‌کنند.</p>
+       </section>
+     </div>
+@@ -112,5 +144,5 @@
+ </template>
+ <style scoped>
+ .tunnel{display:grid;gap:1rem}.tunnel header{display:flex;align-items:center;justify-content:space-between;gap:1rem}.tunnel h2,.tunnel h3{margin:0 0 .6rem}.tunnel p{line-height:1.75;color:var(--p-text-muted-color);margin:.65rem 0}.tabs,.actions{display:flex;gap:.6rem;flex-wrap:wrap}.layout{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:1rem}.tunnel section{border:1px solid var(--p-content-border-color);border-radius:12px;padding:1.25rem;background:var(--p-content-background)}.tunnel button{border:1px solid var(--p-content-border-color);border-radius:9px;padding:.7rem 1rem;background:var(--p-content-background);cursor:pointer;color:inherit}.tunnel button:disabled{opacity:.5;cursor:not-allowed}.tunnel button.primary,.tunnel button.selected{background:#247e5b;color:white;border-color:#247e5b}.tunnel label{display:block;margin-bottom:.6rem}.portal-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:.8rem}.tunnel textarea,.tunnel input,.tunnel select{width:100%;border:1px solid var(--p-content-border-color);border-radius:8px;background:var(--p-content-background);color:inherit;padding:.8rem;font-family:monospace}.tunnel dl{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}.tunnel dd{margin:0;overflow-wrap:anywhere}.state{display:inline-block;background:var(--p-content-border-color);border-radius:16px;padding:.3rem .8rem}.state.live{color:#23875e}.notice{color:#b45309!important}.success{color:#23875e!important}.tunnel pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:.8rem;border-radius:8px;border:1px solid var(--p-content-border-color)}
+-.ping-row{margin-top:.75rem;align-items:center}.ping-value{font-variant-numeric:tabular-nums;direction:ltr}
++.test-result{display:grid;gap:.45rem;margin-top:.85rem;padding:.8rem;border:1px solid var(--p-content-border-color);border-radius:8px}.ping-row{margin-top:.75rem;align-items:center}.ping-value{font-variant-numeric:tabular-nums;direction:ltr}
+ </style>
+--- a/hiddifypanel/panel/admin/iranpro_view.py
++++ b/hiddifypanel/panel/admin/iranpro_view.py
+@@ -55,7 +55,7 @@
+             if request.content_length is None or request.content_length > 8192:
+                 abort(413)
+             body=request.get_json(silent=True)
+-            if not isinstance(body,dict) or body.get("action") not in ("save","start","stop","ping"):
++            if not isinstance(body,dict) or body.get("action") not in ("save","start","stop","ping","test"):
+                 abort(400)
+         else:
+             body={"action":"status"}

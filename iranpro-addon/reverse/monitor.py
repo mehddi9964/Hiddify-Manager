@@ -36,7 +36,10 @@ def augment(c,port=ORIGIN_PORT,stats=STATS_PORT):
     c=copy.deepcopy(c)
     if c.get("api") or any(o.get("tag")=="reverse-health" for o in c["outbounds"]):
         if any(o.get("tag")=="reverse-health" for o in c["outbounds"]):return c
-        raise ValueError("Invalid unexpected stats API")
+        if c.get("api",{}).get("tag")!="reverse-stats-api":raise ValueError("Invalid unexpected stats API")
+        c.pop("api",None)
+        c["inbounds"]=[i for i in c["inbounds"] if i.get("tag")!="reverse-stats-in"]
+        c["routing"]["rules"]=[r for r in c["routing"]["rules"] if r.get("outboundTag")!="reverse-stats-api"]
     c["stats"]={}
     c["policy"]={"system":{"statsOutboundUplink":True,"statsOutboundDownlink":True}}
     c["api"]={"tag":"reverse-stats-api","services":["StatsService"]}

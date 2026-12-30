@@ -42,7 +42,7 @@ def monitor_call(command):
         return json.loads(b"".join(parts))
     except (OSError,ValueError):return {"probe_installed":False,"connected":False}
 
-def traffic():
+def traffic(strict=False):
     try:
         p=subprocess.run([XRAY,"api","statsquery",f"--server=127.0.0.1:{STATS_PORT}","-pattern","outbound>>>reverse-public-egress>>>traffic>>>"],env=ENV,timeout=2,capture_output=True,text=True,check=True)
         a=json.loads(p.stdout)
@@ -52,7 +52,7 @@ def traffic():
             if name in ("outbound>>>reverse-public-egress>>>traffic>>>uplink","outbound>>>reverse-public-egress>>>traffic>>>downlink"):
                 out[name.rsplit(">>>",1)[1]+"_bytes"]=int(row.get("value",0))
         return out
-    except (OSError,ValueError,subprocess.SubprocessError):return {}
+    except (OSError,ValueError,subprocess.SubprocessError):return None if strict else {}
 
 def create_monitor_package(directory=MON):
     directory.mkdir(mode=0o700,exist_ok=True)
@@ -135,6 +135,57 @@ def ping_link(raw=None):
     except (OSError,ValueError,subprocess.SubprocessError):
         return {"ping":{"ok":False,"reason":"unavailable"}}
 
+def stats_config(c,stats_port=STATS_PORT):
+    # Counters are native Xray; no monitor or extra service is started.
+    c["stats"]={}
+    c["policy"]={"system":{"statsOutboundUplink":True,"statsOutboundDownlink":True}}
+    c["api"]={"tag":"reverse-stats-api","services":["StatsService"]}
+    c["inbounds"].append({"tag":"reverse-stats-in","listen":"127.0.0.1","port":stats_port,"protocol":"dokodemo-door","settings":{"address":"127.0.0.1"}})
+    c["routing"]["rules"].insert(0,{"type":"field","inboundTag":["reverse-stats-in"],"outboundTag":"reverse-stats-api"})
+    return c
+
+def flow_test(c):
+    # Only use the actual running config, not a candidate or stale saved file.
+    if active()!="active":return {"state":"not-active"}
+    try:
+        running=json.loads(Path("/run/credentials/iranpro-reverse.service/xray.json").read_text())
+        if running["outbounds"][2]!=c["outbounds"][2]:return {"state":"different"}
+        if running.get("api",{}).get("services")!=["StatsService"]:return {"state":"not-enabled"}
+        identity=system("show","-p","InvocationID","--value").stdout.strip()
+        before=traffic(strict=True)
+        time.sleep(3)
+        after=traffic(strict=True)
+        if after is None or before is None:return {"state":"no-data"}
+        if any(after.get(k,0)<v for k,v in before.items()):return {"state":"changed"}
+        up=after.get("uplink_bytes",0)-before.get("uplink_bytes",0)
+        down=after.get("downlink_bytes",0)-before.get("downlink_bytes",0)
+        # Re-read credentials and service identity to prevent reporting stale counters.
+        if active()!="active" or not identity or system("show","-p","InvocationID","--value").stdout.strip()!=identity or json.loads(Path("/run/credentials/iranpro-reverse.service/xray.json").read_text())!=running:
+            return {"state":"changed"}
+        return {"state":"observed" if up and down else "partial" if up or down else "no-traffic","up":up,"down":down}
+    except (OSError,ValueError,KeyError,IndexError,subprocess.SubprocessError):return {"state":"not-enabled"}
+
+def test_link(raw=None):
+    local=blocked()
+    if raw is not None:c=parse_link(raw,local)
+    elif FILE.is_file():c=json.loads(FILE.read_text())
+    else:raise ValueError("Import a link first")
+    validate(c)
+    o=c["outbounds"][2];s=o["settings"];stream=o["streamSettings"]
+    payload={"host":s["address"],"port":s["port"],"blocked":local,
+             "transport":stream["network"],"security":stream["security"],
+             "path":stream[stream["network"]+"Settings"]["path"],
+             "alpn":stream.get("tlsSettings",{}).get("alpn",[])}
+    try:
+        p=subprocess.run([sys.executable,"-Es",str(Path(__file__).with_name("connection.py"))],
+            input=json.dumps(payload),capture_output=True,text=True,env=ENV,timeout=10,check=True)
+        result=json.loads(p.stdout)
+    except subprocess.TimeoutExpired:result={"ok":False,"reason":"timeout"}
+    except (OSError,ValueError,subprocess.SubprocessError):result={"ok":False,"reason":"unavailable"}
+    result["config_valid"]=True
+    result["flow"]=flow_test(c)
+    return {"connection":result}
+
 def summary():
     result={"configured":False,"state":active(),"installed":True,"peer_verified":False}
     if FILE.is_file():
@@ -142,7 +193,7 @@ def summary():
             c=json.loads(FILE.read_text());o=c["outbounds"][2]
             s=o["settings"];stream=o["streamSettings"]
             result.update(configured=True,domain=s["address"],port=s["port"],transport=stream["network"])
-            if c.get("api"):
+            if any(o.get("tag")=="reverse-health" for o in c["outbounds"]):
                 result["monitor"]=monitor_call(b"G")
                 result["peer_verified"]=result["state"]=="active" and bool(result["monitor"].get("connected"))
                 result["traffic"]=traffic()
@@ -171,6 +222,7 @@ def handle(req):
     a=req.get("action")
     if a=="status":return summary()
     if a=="ping":return ping_link(req.get("link"))
+    if a=="test":return test_link(req.get("link"))
     if a=="candidate-status":return {"candidate":candidate_status()}
     if a=="candidate-package":return {"peer_package":create_monitor_package(CANDIDATE)}
     if a=="candidate-start":return start_candidate(req.get("link"))
@@ -190,7 +242,7 @@ def handle(req):
         stable_start();return summary()
     if a!="save":raise ValueError("Unknown action")
     if candidate_active():raise ValueError("Wait for candidate test to finish before saving")
-    c=parse_link(req.get("link"),blocked())
+    c=stats_config(parse_link(req.get("link"),blocked()))
     validate(c)
     old=FILE.read_bytes() if FILE.is_file() else None
     prior=active()

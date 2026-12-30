@@ -311,3 +311,27 @@ helper does not stop any existing service: if the previous optional agents were
 explicitly installed, administrators can disable just those units without
 restarting the live Reverse. New link saves no longer enable the old monitor
 configuration automatically.
+
+### Manual connection test (no monitoring agent)
+
+The standalone Tunnel page now has **Test configuration connection** before
+saving, and **Test active connection** for the saved link. The root helper
+uses Xray's configuration validator and a bounded DNS/TCP/TLS/WebSocket
+upgrade probe with the link's exact host and path. HTTP 101 is accepted only
+with a correct WebSocket accept header. The probe never sends the UUID or
+ML-KEM key, never registers a second Reverse bridge, and never saves or
+restarts anything. XHTTP is reported as transport-unverified, not successful.
+
+New saves enable only native Xray outbound traffic counters on a loopback-only
+StatsService. A manual test of a matching running config samples the actual
+Reverse public egress counters over three seconds; two-way traffic is reported
+only when both counters increase under the same service invocation. Use a
+client on Iran's Reverse route during the test. This is observation of live
+traffic, not a dedicated latency or throughput measurement. An idle tunnel or
+an unsaved configuration cannot be authenticated by this probe alone. Older
+running configs need a deliberate save (which may briefly interrupt their own
+Reverse traffic) to enable counters. Updating the helper does not change them.
+
+Tests: `XRAY_BIN=/path/to/xray python3 -m unittest test_connection test_ping test_reverse`
+from `iranpro-addon/reverse`. The native fixture checks WS, XHTTP, and encrypted
+VLESS over WS plus genuine bidirectional bytes through Xray.

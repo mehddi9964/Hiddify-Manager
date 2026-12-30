@@ -12,7 +12,7 @@ dpkg --compare-versions "$version" ge 26.10.31 || { echo "Xray 26.10.31 or newer
 command -v sudo >/dev/null && command -v visudo >/dev/null
 id hiddify-panel >/dev/null
 install -d -o root -g root -m 755 "$helper"
-install -o root -g root -m 644 "$src/reverse/config.py" "$src/reverse/link.py" "$src/reverse/monitor.py" "$src/reverse/candidate.py" "$src/reverse/ping.py" "$helper/"
+install -o root -g root -m 644 "$src/reverse/config.py" "$src/reverse/link.py" "$src/reverse/monitor.py" "$src/reverse/candidate.py" "$src/reverse/ping.py" "$src/reverse/connection.py" "$helper/"
 install -o root -g root -m 755 "$src/reverse/control.py" "$helper/control.py"
 install -d -o root -g root -m 700 /etc/iranpro-reverse
 install -o root -g root -m 644 "$src/reverse/iranpro-reverse.service" /etc/systemd/system/iranpro-reverse.service
