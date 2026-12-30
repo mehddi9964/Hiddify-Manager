@@ -79,3 +79,12 @@ SOCKS relays and loss of one lane, plus config validation. Set XRAY_BIN
 to a compatible actual Xray binary for the optional two-core encrypted
 VLESS reverse loopback test. None of these substitutes for a real WAN
 Cloudflare connection or production accounting test.
+
+## Panel UI integration
+
+The foreign Hiddify admin menu now contains **ریورس باندینگ** (super admin only).
+Install the fixed helper once as root using `bash iranpro-addon/native-vless-bond/install-ui.sh foreign`, apply the admin overlay on a staging copy and build the Admin V2 UI before deploying it. Do not run a full manager install merely to enable this page. The UI validates the two links using Xray, prepares the independent services, exports the private peer bundle and starts/stops only the bond services.
+
+Iran 3x-ui: build the corresponding `iranpro-integration` branch (Go + React), then install its helper with `bash tools/iranpro/native-vless-bond/install-ui.sh iran`. The native panel session and CSRF protection are required, and the x-ui process must run as root for the fixed helper. Both pages require HTTPS. The Iran page guides creation of two dedicated native inbounds, outputs the local SOCKS/routing snippet, imports the private JSON bundle, starts/stops its standalone connector and tests both TLS paths and the real egress IP. Native inbounds and routing are still edited manually in the panel; no automatic changes to the production Xray configuration are made. Applying native Xray settings may briefly interrupt 3x-ui users. Do not route active users through the bond until the isolated test succeeds.
+
+Never share the bundle or links. This initial UI refuses to overwrite an existing standalone installation. The existing app bonding, Psiphon and legacy tunnel services are not changed. Real WAN validation and a production 3x-ui build are still required.

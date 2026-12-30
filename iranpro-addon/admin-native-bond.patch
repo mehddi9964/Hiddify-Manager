@@ -1,0 +1,163 @@
+--- a/hiddifypanel/panel/admin/__init__.py
++++ b/hiddifypanel/panel/admin/__init__.py
+@@ -26,6 +26,8 @@
+     register_iranpro_routes(admin_bp)
+     from .independent_xray import register_independent_xray
+     register_independent_xray(admin_bp)
++    from .native_bond import register_native_bond
++    register_native_bond(admin_bp)
+ 
+     app.register_blueprint(admin_bp, url_prefix="/<proxy_path>/admin/")
+     app.register_blueprint(admin_bp, name=f"child_{admin_bp.name}", url_prefix="/<proxy_path>/<int:child_id>/admin/")
+--- a/hiddifypanel/admin_v2/src/router/index.ts
++++ b/hiddifypanel/admin_v2/src/router/index.ts
+@@ -100,6 +100,12 @@
+         path: 'xray-independent',
+         name: 'iranpro-xray',
+         component: () => import('@/features/iranpro/views/IndependentXrayView.vue'),
++        beforeEnter: () => !isSuperAdmin.value || isChildPanel.value ? { name: 'dashboard' } : true,
++      },
++      {
++        path: 'native-bond',
++        name: 'iranpro-native-bond',
++        component: () => import('@/features/iranpro/views/NativeBondView.vue'),
+         beforeEnter: () => !isSuperAdmin.value || isChildPanel.value ? { name: 'dashboard' } : true,
+       },
+       {
+--- a/hiddifypanel/admin_v2/src/core/layout/sakai/composables/useAdminMenu.ts
++++ b/hiddifypanel/admin_v2/src/core/layout/sakai/composables/useAdminMenu.ts
+@@ -81,7 +81,7 @@
+               label: 'IranPro Bonding',
+               icon: 'pi pi-fw pi-link',
+               to: '/iranpro/bonding',
+-            }, { label: 'IranPro Tunnel', icon: 'pi pi-fw pi-directions', to: '/tunnel' }, { label: 'IranPro Xray', icon: 'pi pi-fw pi-sliders-h', to: '/xray-independent' }] : []),
++            }, { label: 'IranPro Tunnel', icon: 'pi pi-fw pi-directions', to: '/tunnel' }, { label: 'IranPro Xray', icon: 'pi pi-fw pi-sliders-h', to: '/xray-independent' }, { label: 'ریورس باندینگ', icon: 'pi pi-fw pi-link', to: '/native-bond' }] : []),
+             tools.value,
+           ],
+       // Domains, protocols, outbounds, settings, the proxy editor, then the rest (backup, apply, ...).
+--- /dev/null
++++ b/hiddifypanel/panel/admin/native_bond.py
+@@ -0,0 +1,36 @@
++"""Owner-only native two-lane reverse bond controls."""
++import json
++import subprocess
++from urllib.parse import urlsplit
++from flask import abort, jsonify, request
++from hiddifypanel import g, hutils
++from hiddifypanel.auth import login_required
++from hiddifypanel.models import Role
++
++
++def register_native_bond(admin_bp):
++    @admin_bp.route("/iranpro-native-bond/", methods=["POST"])
++    @login_required(roles={Role.super_admin})
++    def native_bond():
++        if hutils.node.is_child() or (g.get("child") and getattr(g.child,"id",0)!=0):
++            abort(403)
++        origin=urlsplit(request.headers.get("Origin",""))
++        if (request.headers.get("X-IranPro-Bond")!="1" or not request.is_json
++                or origin.scheme!="https" or origin.netloc.lower()!=request.host.lower()
++                or request.headers.get("Sec-Fetch-Site") not in (None,"same-origin")):
++            abort(403)
++        if request.content_length is None or request.content_length>32768:
++            abort(413)
++        body=request.get_json(silent=True)
++        if not isinstance(body,dict) or body.get("action") not in ("status","validate","prepare","export","start","stop"):
++            abort(400)
++        try:
++            proc=subprocess.run(["/usr/bin/sudo","-n","/usr/local/libexec/iranpro-native-bond-ui/control.py","foreign"],
++                input=json.dumps(body),capture_output=True,text=True,timeout=85,check=True)
++            result=json.loads(proc.stdout)
++            if not isinstance(result,dict):raise ValueError
++        except (OSError,ValueError,subprocess.SubprocessError):
++            result={"ok":False,"error":"Native Bond helper unavailable"}
++        response=jsonify(result)
++        response.headers["Cache-Control"]="no-store"
++        return response,200 if result.get("ok") else 400
+--- /dev/null
++++ b/hiddifypanel/admin_v2/src/features/iranpro/views/NativeBondView.vue
+@@ -0,0 +1,84 @@
++<script setup lang="ts">
++import { onMounted, ref } from 'vue'
++type Result={ok:boolean;configured?:boolean;services?:Record<string,string>;validated?:boolean;bundle?:unknown;error?:string}
++const links=ref(['',''])
++const foreignIp=ref('')
++const iranIp=ref('')
++const busy=ref(false)
++const configured=ref(false)
++const services=ref<Record<string,string>>({})
++const notice=ref('')
++const error=ref('')
++const bundle=ref('')
++async function act(action:string){
++  if(busy.value)return
++  if(action==='stop'&&!window.confirm('فقط سرویس ریورس باندینگ متوقف شود؟'))return
++  const match=window.location.pathname.match(/^\/([^/]+)\/admin\/v2(?:\/|$)/)
++  if(!match){error.value='مسیر پنل یافت نشد';return}
++  busy.value=true;error.value='';notice.value=''
++  try{
++    const body=['validate','prepare'].includes(action)?{action,links:links.value.map(x=>x.trim()),foreign_ip:foreignIp.value.trim(),iran_ip:iranIp.value.trim()}:{action}
++    const res=await fetch('/'+match[1]+'/admin/iranpro-native-bond/',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-IranPro-Bond':'1'},body:JSON.stringify(body)})
++    const data:Result=await res.json()
++    if(!res.ok||!data.ok)throw Error(data.error||'عملیات ناموفق')
++    if(data.services)services.value=data.services
++    if(data.configured!==undefined)configured.value=data.configured
++    if(data.bundle){bundle.value=JSON.stringify(data.bundle);notice.value='بسته محرمانه را فقط در پنل ثنایی وارد کنید.'}
++    else if(action==='validate')notice.value='ساختار توسط Xray تأیید شد؛ ارتباط هنوز تست نشده است.'
++    else if(action==='prepare'){links.value=['',''];notice.value='کانفیگ مستقل ذخیره شد؛ هنوز شروع نشده است.'}
++    else if(action!=='status')notice.value='وضعیت سرویس به‌روز شد؛ اتصال واقعی را از سمت ایران تست کنید.'
++  }catch(e){error.value=e instanceof Error?e.message:'خطای ارتباط'}
++  finally{busy.value=false}
++}
++function download(){
++  const url=URL.createObjectURL(new Blob([bundle.value],{type:'application/json'}))
++  const a=document.createElement('a');a.href=url;a.download='iranpro-native-bond-peer.json';a.click();URL.revokeObjectURL(url)
++}
++onMounted(()=>act('status'))
++</script>
++<template>
++  <div class="bond-page" dir="rtl">
++    <h2>ریورس باندینگ پنل به پنل</h2>
++    <p>سمت خارج · دو کانفیگ VLESS Reverse رمزگذاری‌شده روی WebSocket و دو پورت HTTP متفاوت کلودفلر</p>
++    <div class="bond-panel">
++      <h3>تنظیم اتصال</h3>
++      <label>لینک مسیر اول<textarea v-model="links[0]" dir="ltr" rows="3" autocomplete="off" spellcheck="false" :disabled="configured||busy" /></label>
++      <label>لینک مسیر دوم<textarea v-model="links[1]" dir="ltr" rows="3" autocomplete="off" spellcheck="false" :disabled="configured||busy" /></label>
++      <div class="bond-fields">
++        <label>IPv4 عمومی خارج<input v-model="foreignIp" dir="ltr" :disabled="configured||busy" /></label>
++        <label>IPv4 عمومی ایران<input v-model="iranIp" dir="ltr" :disabled="configured||busy" /></label>
++      </div>
++      <div class="bond-actions">
++        <button :disabled="busy||!links.every(x=>x.trim())" @click="act('validate')">اعتبارسنجی Xray</button>
++        <button :disabled="busy||configured||!links.every(x=>x.trim())||!foreignIp||!iranIp" @click="act('prepare')">ذخیره تنظیمات مستقل</button>
++      </div>
++      <p v-if="configured">تنظیمات موجود با این صفحه بازنویسی نمی‌شود.</p>
++    </div>
++    <div class="bond-panel">
++      <h3>بسته اتصال ایران</h3>
++      <button :disabled="busy||!configured" @click="act('export')">دریافت بسته محرمانه</button>
++      <div v-if="bundle">
++        <textarea :value="bundle" readonly dir="ltr" rows="4" spellcheck="false" />
++        <div class="bond-actions"><button @click="download">دانلود JSON</button><button @click="bundle=''">پنهان کردن</button></div>
++      </div>
++    </div>
++    <div class="bond-panel">
++      <h3>وضعیت سرویس‌های مستقل</h3>
++      <p v-for="(value,key) in services" :key="key" dir="ltr">{{key}}: {{value}}</p>
++      <div class="bond-actions">
++        <button :disabled="busy" @click="act('status')">به‌روزرسانی وضعیت</button>
++        <button :disabled="busy||!configured" @click="act('start')">شروع ریورس</button>
++        <button :disabled="busy||!configured" @click="act('stop')">توقف ریورس</button>
++      </div>
++      <p>این سرویس مستقل است و تنظیمات هسته کاربران، سایفون و باندینگ اپ را تغییر نمی‌دهد.</p>
++    </div>
++    <p v-if="error" role="alert" class="bond-error">{{error}}</p>
++    <p v-if="notice" role="status">{{notice}}</p>
++  </div>
++</template>
++<style scoped>
++.bond-page{max-width:950px;margin:auto}.bond-panel{border:1px solid var(--p-content-border-color);border-radius:12px;padding:20px;margin:16px 0;background:var(--p-content-background)}
++.bond-panel label{display:flex;flex-direction:column;gap:8px;margin:12px 0}.bond-panel textarea,.bond-panel input{padding:10px;border:1px solid var(--p-content-border-color);background:var(--p-content-background);color:var(--p-text-color);border-radius:6px;width:100%;font-size:14px}
++.bond-fields,.bond-actions{display:flex;gap:12px;flex-wrap:wrap}.bond-fields label{flex:1;min-width:170px}.bond-actions{margin-top:12px}
++button{border:1px solid var(--p-content-border-color);border-radius:6px;background:var(--p-primary-color);color:var(--p-primary-contrast-color);padding:10px 14px;cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}.bond-error{color:#dc2626}
++</style>
