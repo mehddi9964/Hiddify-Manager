@@ -12,9 +12,23 @@ new IranPro Xray page, save a candidate and explicitly click Start.
 bash iranpro-addon/install-independent-xray.sh
 ```
 
-The installer snapshots the existing Xray binary and geodata into
+On first install, the installer snapshots the existing Xray binary and geodata into
 /usr/local/libexec/iranpro-xray. It refuses to overwrite an active independent
-core. Its root-owned config and previous version live in /etc/iranpro-xray.
+core and preserves an already installed binary on future helper installs.
+
+To upgrade only the independent Xray to the pinned 26.11.9 release:
+
+```sh
+bash iranpro-addon/upgrade-independent-xray.sh
+```
+
+This requires the independent unit to be inactive. It checks the SHA-256
+digest published by the official release API, verifies the version, tests
+the saved configuration in an unprivileged network-disabled sandbox and
+backs up the previous binary. Geodata, configuration and every service
+remain unchanged; the upgrade never starts or restarts a unit.
+
+Its root-owned config and previous version live in /etc/iranpro-xray.
 The runtime runs as iranpro-xray, never root, with resource and filesystem
 restrictions. Native validation runs without networking. Ordinary outbound
 HTTPS tests run as an unprivileged transient service with a private Unix

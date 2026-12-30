@@ -16,9 +16,12 @@ fi
 id iranpro-xray >/dev/null 2>&1 || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin iranpro-xray
 install -d -o root -g root -m 755 "$dest"
 install -d -o root -g root -m 700 /etc/iranpro-xray
-install -o root -g root -m 755 "$bin/xray" "$dest/xray"
+# Preserve independently upgraded binaries on subsequent helper installs.
+if [[ ! -x "$dest/xray" ]]; then
+  install -o root -g root -m 755 "$bin/xray" "$dest/xray"
+fi
 for file in geoip.dat geosite.dat; do
-  test ! -f "$bin/$file" || install -o root -g root -m 644 "$bin/$file" "$dest/$file"
+  test -f "$dest/$file" || test ! -f "$bin/$file" || install -o root -g root -m 644 "$bin/$file" "$dest/$file"
 done
 printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "$dest/resolv.conf"
 chmod 644 "$dest/resolv.conf"
