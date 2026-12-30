@@ -12,11 +12,12 @@ dpkg --compare-versions "$version" ge 26.10.31 || { echo "Xray 26.10.31 or newer
 command -v sudo >/dev/null && command -v visudo >/dev/null
 id hiddify-panel >/dev/null
 install -d -o root -g root -m 755 "$helper"
-install -o root -g root -m 644 "$src/reverse/config.py" "$src/reverse/link.py" "$src/reverse/monitor.py" "$helper/"
+install -o root -g root -m 644 "$src/reverse/config.py" "$src/reverse/link.py" "$src/reverse/monitor.py" "$src/reverse/candidate.py" "$helper/"
 install -o root -g root -m 755 "$src/reverse/control.py" "$helper/control.py"
 install -d -o root -g root -m 700 /etc/iranpro-reverse
 install -o root -g root -m 644 "$src/reverse/iranpro-reverse.service" /etc/systemd/system/iranpro-reverse.service
 install -o root -g root -m 644 "$src/reverse/iranpro-reverse-monitor.service" /etc/systemd/system/iranpro-reverse-monitor.service
+install -o root -g root -m 644 "$src/reverse/iranpro-reverse-candidate.service" /etc/systemd/system/iranpro-reverse-candidate.service
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 printf 'hiddify-panel ALL=(root) NOPASSWD: %s/control.py ""\n' "$helper" > "$tmp"

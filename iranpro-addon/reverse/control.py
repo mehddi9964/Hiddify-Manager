@@ -12,6 +12,9 @@ import tempfile
 import time
 from link import parse_link
 from monitor import augment, CONTROL, STATS_PORT, HOST
+from candidate import candidate_config, distinct_uuid, UNIT as CANDIDATE_UNIT, STATE as CANDIDATE_STATE
+CANDIDATE=Path("/etc/iranpro-reverse-candidate")
+CANDIDATE_CONFIG=Path("/run/iranpro-reverse-candidate-config")
 
 BASE=Path("/etc/iranpro-reverse")
 MON=Path("/etc/iranpro-reverse-monitor")
@@ -51,13 +54,13 @@ def traffic():
         return out
     except (OSError,ValueError,subprocess.SubprocessError):return {}
 
-def create_monitor_package():
-    MON.mkdir(mode=0o700,exist_ok=True)
-    package=MON/"peer.json"
+def create_monitor_package(directory=MON):
+    directory.mkdir(mode=0o700,exist_ok=True)
+    package=directory/"peer.json"
     if not package.exists():
-        subprocess.run(["/usr/bin/openssl","req","-x509","-newkey","rsa:2048","-nodes","-sha256","-days","825","-subj","/CN="+HOST,"-addext","subjectAltName=DNS:"+HOST,"-addext","extendedKeyUsage=serverAuth","-keyout",str(MON/"relay.key"),"-out",str(MON/"relay.crt")],check=True,capture_output=True,timeout=20)
-        (MON/"relay.key").chmod(0o600)
-        package.write_text(json.dumps({"token":secrets.token_hex(32),"certificate":(MON/"relay.crt").read_text()}))
+        subprocess.run(["/usr/bin/openssl","req","-x509","-newkey","rsa:2048","-nodes","-sha256","-days","825","-subj","/CN="+HOST,"-addext","subjectAltName=DNS:"+HOST,"-addext","extendedKeyUsage=serverAuth","-keyout",str(directory/"relay.key"),"-out",str(directory/"relay.crt")],check=True,capture_output=True,timeout=20)
+        (directory/"relay.key").chmod(0o600)
+        package.write_text(json.dumps({"token":secrets.token_hex(32),"certificate":(directory/"relay.crt").read_text()}))
         package.chmod(0o600)
     return json.loads(package.read_text())
 
@@ -77,6 +80,40 @@ def enable_monitor():
             if was_active:stable_start()
             raise
     return summary()
+
+def candidate_active():
+    p=subprocess.run([SYSTEMCTL,"is-active",CANDIDATE_UNIT],env=ENV,timeout=3,capture_output=True,text=True)
+    return p.stdout.strip() in ("active","activating","deactivating")
+
+def candidate_status():
+    result={"phase":"idle"}
+    try:
+        result=json.loads(CANDIDATE_STATE.read_text())
+    except (OSError,ValueError):pass
+    running=candidate_active()
+    if not running:(CANDIDATE_CONFIG/"xray.json").unlink(missing_ok=True)
+    if running and result["phase"]=="idle":result={"phase":"starting"}
+    if not running and result["phase"] in ("starting","dns","tcp","tls","waiting-peer","speed"):
+        result.update(phase="failed",error="test-stopped")
+    return {**result,"running":running}
+
+def start_candidate(link):
+    if candidate_active():raise ValueError("Wait for the current candidate test to finish")
+    previous=candidate_status()
+    if time.time()-previous.get("started_at",0)<60:raise ValueError("Wait at least 60 seconds between candidate tests")
+    c=parse_link(link,blocked())
+    existing=json.loads(FILE.read_text()) if FILE.is_file() else None
+    if not distinct_uuid(c,existing):raise ValueError("Use a separate test UUID; active Reverse identity cannot be tested in parallel")
+    c=candidate_config(c);validate(c)
+    if not (CANDIDATE/"peer.json").is_file():raise ValueError("Import the private candidate peer package on Iran first")
+    CANDIDATE_CONFIG.mkdir(mode=0o700,exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=CANDIDATE_CONFIG,delete=False) as t:
+        temp=Path(t.name);t.write(json.dumps(c).encode())
+    try:os.replace(temp,CANDIDATE_CONFIG/"xray.json")
+    finally:temp.unlink(missing_ok=True)
+    CANDIDATE_STATE.unlink(missing_ok=True)
+    subprocess.run([SYSTEMCTL,"start",CANDIDATE_UNIT],env=ENV,timeout=8,check=True,capture_output=True)
+    return {"candidate":{"phase":"starting","running":True,"config_valid":True}}
 
 def summary():
     result={"configured":False,"state":active(),"installed":True,"peer_verified":False}
@@ -113,6 +150,9 @@ def handle(req):
     if not isinstance(req,dict) or set(req)-{"action","link"}:raise ValueError("Invalid request")
     a=req.get("action")
     if a=="status":return summary()
+    if a=="candidate-status":return {"candidate":candidate_status()}
+    if a=="candidate-package":return {"peer_package":create_monitor_package(CANDIDATE)}
+    if a=="candidate-start":return start_candidate(req.get("link"))
     if a=="monitor-enable":return enable_monitor()
     if a=="monitor-package":
         if not (MON/"peer.json").is_file():raise ValueError("Import and enable monitoring first")
@@ -128,6 +168,7 @@ def handle(req):
         if not FILE.is_file():raise ValueError("Import a link first")
         stable_start();return summary()
     if a!="save":raise ValueError("Unknown action")
+    if candidate_active():raise ValueError("Wait for candidate test to finish before saving")
     c=parse_link(req.get("link"),blocked())
     if (MON/"peer.json").is_file():c=augment(c)
     validate(c)

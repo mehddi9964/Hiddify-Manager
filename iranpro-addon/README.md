@@ -259,3 +259,38 @@ Local integration test:
 ```bash
 XRAY_BIN=/path/to/xray python3 iranpro-addon/reverse/test_monitor.py
 ```
+
+### Test a candidate before replacing the active Reverse
+
+The Bridge form has a separate **Test configuration before saving** action.
+It checks the parsed configuration with Xray, checks DNS, TCP and verified TLS
+(if enabled), then starts an independent bounded Xray process. All ordinary
+payload routes in that process are denied. Only an authenticated probe through
+the dedicated candidate reverse can report real RTT and upload/download speed.
+A failed peer heartbeat does not distinguish an invalid UUID, transport failure,
+or missing route/probe; the UI reports that ambiguity rather than inventing a
+successful health result. The test stops automatically (90-second hard cap).
+Candidate link credentials stay in a root-only temporary directory under /run.
+
+**Do not reuse the production UUID, Reverse tag or routing rule.** Reuse of the
+saved UUID is rejected by the helper. In Iran, configure a distinct Reverse
+client/tag and a loopback-only SOCKS5 inbound 127.0.0.1:18453 whose routing
+targets only that candidate tag. Do not route active users to it. Adding an
+inbound or modifying the Iranian live Xray config can itself cause a reload;
+schedule that preparation separately. Download the distinct candidate peer JSON
+from the Hiddify UI, transfer privately, then install the isolated probe:
+
+```bash
+bash iranpro-addon/install-iran-probe.sh --candidate /root/iranpro-candidate-peer.json
+```
+
+The test uses the new candidate only, never writes the saved Reverse config or
+restarts production units, and transfers at most one 2 MiB sample per direction.
+The probe must be prepared before starting the test. Saving the candidate after
+testing is a separate action and may restart the active reverse. The live
+monitor remains independent.
+
+Native parallel fixture:
+```bash
+XRAY_BIN=/path/to/xray python3 iranpro-addon/reverse/test_candidate.py
+```

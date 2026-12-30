@@ -1,0 +1,23 @@
+[Unit]
+Description=IranPro isolated candidate probe through dedicated local SOCKS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=peer.json:/etc/iranpro-iran-candidate-probe/peer.json
+ExecStart=/usr/bin/python3 -Es /usr/local/libexec/iranpro-iran-probe/monitor.py iran %d --socks-port 18453
+Restart=always
+RestartSec=8
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+MemoryMax=64M
+TasksMax=16
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

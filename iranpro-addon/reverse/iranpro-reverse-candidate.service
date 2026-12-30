@@ -1,0 +1,27 @@
+[Unit]
+Description=IranPro isolated short-lived candidate reverse test
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=iranpro-reverse-candidate
+StateDirectoryMode=0700
+LoadCredential=xray.json:/run/iranpro-reverse-candidate-config/xray.json
+LoadCredential=peer.json:/etc/iranpro-reverse-candidate/peer.json
+LoadCredential=relay.crt:/etc/iranpro-reverse-candidate/relay.crt
+LoadCredential=relay.key:/etc/iranpro-reverse-candidate/relay.key
+Environment=XRAY_LOCATION_ASSET=/opt/hiddify-manager/services/xray/bin
+ExecStart=/usr/bin/python3 -Es /usr/local/libexec/iranpro-reverse/candidate.py %d
+RuntimeMaxSec=90
+TimeoutStopSec=5
+Restart=no
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=192M
+CPUQuota=50%
+TasksMax=48
+UMask=0077
