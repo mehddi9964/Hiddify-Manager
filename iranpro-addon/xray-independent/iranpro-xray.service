@@ -1,0 +1,42 @@
+[Unit]
+Description=IranPro independent Xray (not Hiddify user core)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=iranpro-xray
+Group=iranpro-xray
+LoadCredential=config.json:/etc/iranpro-xray/config.json
+Environment=XRAY_LOCATION_ASSET=/usr/local/libexec/iranpro-xray
+Environment=GODEBUG=netdns=go
+ExecStart=/usr/local/libexec/iranpro-xray/xray run -c ${CREDENTIALS_DIRECTORY}/config.json
+Restart=no
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+InaccessiblePaths=-/opt -/root -/home -/var/lib -/var/log -/run/mysqld -/run/redis -/run/systemd/private -/etc/iranpro-reverse -/etc/iranpro-xray
+BindReadOnlyPaths=/usr/local/libexec/iranpro-xray/resolv.conf:/etc/resolv.conf
+IPAddressDeny=localhost 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 fc00::/7 fe80::/10
+MemoryMax=512M
+CPUQuota=50%
+TasksMax=96
+LimitNOFILE=8192
+TimeoutStopSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

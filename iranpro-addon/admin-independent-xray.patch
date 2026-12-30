@@ -1,0 +1,279 @@
+--- a/hiddifypanel/admin_v2/src/router/index.ts
++++ b/hiddifypanel/admin_v2/src/router/index.ts
+@@ -94,6 +94,12 @@
+         path: 'tunnel',
+         name: 'iranpro-tunnel',
+         component: () => import('@/features/iranpro/views/TunnelView.vue'),
++        beforeEnter: () => !isSuperAdmin.value || isChildPanel.value ? { name: 'dashboard' } : true,
++      },
++      {
++        path: 'xray-independent',
++        name: 'iranpro-xray',
++        component: () => import('@/features/iranpro/views/IndependentXrayView.vue'),
+         beforeEnter: () => !isSuperAdmin.value || isChildPanel.value ? { name: 'dashboard' } : true,
+       },
+       {
+--- a/hiddifypanel/admin_v2/src/core/layout/sakai/composables/useAdminMenu.ts
++++ b/hiddifypanel/admin_v2/src/core/layout/sakai/composables/useAdminMenu.ts
+@@ -81,7 +81,7 @@
+               label: 'IranPro Bonding',
+               icon: 'pi pi-fw pi-link',
+               to: '/iranpro/bonding',
+-            }, { label: 'IranPro Tunnel', icon: 'pi pi-fw pi-directions', to: '/tunnel' }] : []),
++            }, { label: 'IranPro Tunnel', icon: 'pi pi-fw pi-directions', to: '/tunnel' }, { label: 'IranPro Xray', icon: 'pi pi-fw pi-sliders-h', to: '/xray-independent' }] : []),
+             tools.value,
+           ],
+       // Domains, protocols, outbounds, settings, the proxy editor, then the rest (backup, apply, ...).
+--- a/hiddifypanel/panel/admin/__init__.py
++++ b/hiddifypanel/panel/admin/__init__.py
+@@ -24,6 +24,8 @@
+     register_v2_routes(app, admin_bp)
+     from .iranpro_view import register_iranpro_routes
+     register_iranpro_routes(admin_bp)
++    from .independent_xray import register_independent_xray
++    register_independent_xray(admin_bp)
+ 
+     app.register_blueprint(admin_bp, url_prefix="/<proxy_path>/admin/")
+     app.register_blueprint(admin_bp, name=f"child_{admin_bp.name}", url_prefix="/<proxy_path>/<int:child_id>/admin/")
+--- /dev/null
++++ b/hiddifypanel/panel/admin/independent_xray.py
+@@ -0,0 +1,45 @@
++"""Owner-only control for the sandboxed independent Xray."""
++import json
++import subprocess
++from urllib.parse import urlsplit
++
++from flask import abort, jsonify, request
++from hiddifypanel import g, hutils
++from hiddifypanel.auth import login_required
++from hiddifypanel.models import Role
++
++
++def register_independent_xray(admin_bp):
++    @admin_bp.route("/iranpro-xray/", methods=["GET", "POST"])
++    @login_required(roles={Role.super_admin})
++    def independent_xray():
++        if hutils.node.is_child() or (g.get("child") and getattr(g.child, "id", 0) != 0):
++            abort(403)
++        if request.method == "POST":
++            origin = urlsplit(request.headers.get("Origin", ""))
++            if (request.headers.get("X-IranPro-Xray") != "1" or not request.is_json
++                    or origin.scheme != "https" or origin.netloc.lower() != request.host.lower()
++                    or request.headers.get("Sec-Fetch-Site") not in (None, "same-origin")):
++                abort(403)
++            if request.content_length is None or request.content_length > 528384:
++                abort(413)
++            body = request.get_json(silent=True)
++            if not isinstance(body, dict) or body.get("action") not in (
++                    "save", "validate", "start", "stop", "rollback", "test", "logs"):
++                abort(400)
++        else:
++            body = {"action": "status"}
++        try:
++            proc = subprocess.run(
++                ["/usr/bin/sudo", "-n", "/usr/local/libexec/iranpro-xray/control.py"],
++                input=json.dumps(body, ensure_ascii=False), capture_output=True, text=True, timeout=90)
++            if proc.returncode:
++                raise ValueError
++            result = json.loads(proc.stdout)
++            if not isinstance(result, dict):
++                raise ValueError
++        except (OSError, ValueError, subprocess.TimeoutExpired):
++            result = {"ok": False, "error": "Independent Xray helper unavailable"}
++        response = jsonify(result)
++        response.headers["Cache-Control"] = "no-store"
++        return response, 200 if result.get("ok") else 400
+--- /dev/null
++++ b/hiddifypanel/admin_v2/src/features/iranpro/views/IndependentXrayView.vue
+@@ -0,0 +1,191 @@
++<script setup lang="ts">
++import { computed, onMounted, ref } from 'vue'
++type Config = Record<string, unknown>
++type Result = {ok:boolean;state?:string;config?:Config;backup?:boolean;version?:string;error?:string;validated?:boolean;http_status?:number;latency_ms?:number;logs?:string}
++const tabs = [
++  ['all','کانفیگ کامل'], ['inbounds','ورودی‌ها'], ['outbounds','خروجی‌ها'],
++  ['routing','مسیریابی و Balancers'], ['reverse','Reverse'], ['dns','DNS'],
++  ['policy','Policy'], ['log','لاگ'], ['stats','Stats'], ['observatory','Observatory'],
++  ['burstObservatory','Burst Observatory'], ['fakedns','FakeDNS'], ['geodata','Geodata'], ['transport','Transport'],
++] as const
++const tab=ref<string>('all')
++const draft=ref<Config>({})
++const editor=ref('{}')
++const saved=ref('')
++const state=ref('unknown')
++const version=ref('')
++const backup=ref(false)
++const busy=ref(false)
++const loaded=ref(false)
++const error=ref('')
++const note=ref('')
++const logs=ref('')
++const file=ref<HTMLInputElement|null>(null)
++const outboundTag=ref('')
++const outboundImport=ref('')
++const importTag=ref('')
++const reverseTag=ref('')
++const arraySection=(key:string)=>['inbounds','outbounds','fakedns'].includes(key)
++const stringify=(value:unknown)=>JSON.stringify(value,null,2)
++const dirty=computed(()=>saved.value!==stringify(draft.value)||editor.value!==stringify(tab.value==='all'?draft.value:draft.value[tab.value]??(arraySection(tab.value)?[]:{})))
++const tags=computed(()=>{try{const current=tab.value==='all'?JSON.parse(editor.value).outbounds:tab.value==='outbounds'?JSON.parse(editor.value):draft.value.outbounds;return Array.isArray(current)?current.map((x:Record<string,unknown>)=>String(x.tag??'')).filter(Boolean):[]}catch{return []}})
++function commitEditor(){
++  const value=JSON.parse(editor.value)
++  if(tab.value==='all'){
++    if(!value||Array.isArray(value)||typeof value!=='object')throw Error('کانفیگ باید یک شیء JSON باشد')
++    draft.value=value
++  }else{
++    if(arraySection(tab.value)?!Array.isArray(value):(!value||Array.isArray(value)||typeof value!=='object'))throw Error('نوع JSON این بخش صحیح نیست')
++    draft.value={...draft.value,[tab.value]:value}
++  }
++}
++function select(key:string){
++  try{commitEditor();tab.value=key;sync();error.value=''}catch(e){error.value=String(e)}
++}
++function sync(){editor.value=stringify(tab.value==='all'?draft.value:draft.value[tab.value]??(arraySection(tab.value)?[]:{}))}
++function removeSection(){
++  if(tab.value==='all')return
++  const next={...draft.value};delete next[tab.value];draft.value=next
++  tab.value='all';sync()
++}
++async function request(action:string){
++  if(busy.value)return
++  error.value='';note.value=''
++  if(['save','validate','test'].includes(action)){
++    try{commitEditor()}catch(e){error.value=String(e);return}
++  }
++  if(['status','rollback'].includes(action)&&loaded.value&&dirty.value&&!window.confirm('تغییرات ذخیره نشده کنار گذاشته شوند؟'))return
++  if(['save','rollback','stop'].includes(action)&&state.value==='active'&&!window.confirm('فقط کاربران Xray مستقل ممکن است قطع شوند. ادامه؟'))return
++  if(action==='start'&&dirty.value){error.value='ابتدا کانفیگ را ذخیره کنید.';return}
++  const match=window.location.pathname.match(/^\/([^/]+)\/admin\/v2(?:\/|$)/)
++  if(!match){error.value='مسیر پنل یافت نشد';return}
++  busy.value=true
++  try{
++    const options:RequestInit={credentials:'same-origin',cache:'no-store'}
++    if(action!=='status'){
++      options.method='POST';options.headers={'Content-Type':'application/json','X-IranPro-Xray':'1'}
++      options.body=JSON.stringify(['validate','save','test'].includes(action)?{action,config:draft.value,tag:outboundTag.value}:{action})
++    }
++    const response=await fetch('/'+match[1]+'/admin/iranpro-xray/',options)
++    const result:Result=await response.json()
++    if(!response.ok||!result.ok)throw Error(result.error??'عملیات ناموفق')
++    if(action==='validate'){note.value='اعتبارسنجی بومی Xray موفق؛ اتصال شبکه هنوز تأیید نشده.';return}
++    if(action==='logs'){logs.value=result.logs||'لاگی ثبت نشده است';return}
++    if(action==='test'){note.value='HTTP '+result.http_status+' · '+result.latency_ms+' ms';return}
++    if(result.config){draft.value=result.config;saved.value=stringify(draft.value);sync()}
++    state.value=result.state??'unknown';version.value=result.version??'';backup.value=Boolean(result.backup);loaded.value=true
++    if(action!=='status')note.value='عملیات با موفقیت انجام شد.'
++  }catch(e){error.value=e instanceof Error?e.message:String(e)}
++  finally{busy.value=false}
++}
++async function importFile(event:Event){
++  const input=event.target as HTMLInputElement
++  const f=input.files?.[0]
++  if(!f)return
++  if(dirty.value&&!window.confirm('پیش‌نویس فعلی جایگزین شود؟')){input.value='';return}
++  try{
++    if(f.size>512*1024)throw Error('فایل بیش از حد بزرگ است')
++    const value=JSON.parse(await f.text())
++    if(!value||Array.isArray(value)||typeof value!=='object')throw Error('کانفیگ باید شیء JSON باشد')
++    draft.value=value;tab.value='all';sync();error.value=''
++  }catch(e){error.value=String(e)}finally{input.value=''}
++}
++function addOutbound(){
++  try{
++    commitEditor()
++    const raw=outboundImport.value.trim()
++    let outbound:Config
++    if(raw.startsWith('{')){
++      outbound=JSON.parse(raw)
++      if(!outbound||typeof outbound.protocol!=='string'||Array.isArray(outbound))throw Error('یک Outbound معتبر وارد کنید')
++    }else{
++      const url=new URL(raw)
++      if(url.protocol!=='vless:'||!url.username||!url.hostname||!url.port||url.password)throw Error('لینک VLESS یا JSON خروجی لازم است')
++      const q=url.searchParams
++      const allowed=new Set(['type','security','encryption','flow','host','sni','path','fp','alpn','mode','serviceName','authority','pbk','sid','spx','headerType'])
++      for(const key of q.keys())if(!allowed.has(key)||q.getAll(key).length!==1)throw Error('پارامتر پشتیبانی‌نشده یا تکراری: '+key)
++      const network=q.get('type')||'tcp', security=q.get('security')||'none'
++      if(!['tcp','raw','ws','xhttp','grpc','httpupgrade'].includes(network)||!['none','tls','reality'].includes(security))throw Error('نوع انتقال یا امنیت پشتیبانی نشده؛ JSON خروجی را وارد کنید')
++      const applicable=new Set(['type','security','encryption','flow','headerType',...(['ws','xhttp','httpupgrade'].includes(network)?['host','path']:[]),...(network==='xhttp'?['mode']:[]),...(network==='grpc'?['serviceName','authority']:[]),...(security==='tls'?['sni','alpn','fp']:security==='reality'?['sni','fp','pbk','sid','spx']:[])])
++      for(const key of q.keys())if(q.get(key)&&!applicable.has(key))throw Error('این گزینه با نوع اتصال همخوان نیست: '+key)
++      if(q.get('headerType')&&!['','none'].includes(q.get('headerType')!))throw Error('برای Header سفارشی از JSON استفاده کنید')
++      const stream:Config={network,security}
++      if(['ws','xhttp','httpupgrade'].includes(network))stream[network+'Settings']={host:q.get('host')||'',path:q.get('path')||'/',...(network==='xhttp'?{mode:q.get('mode')||'auto'}:{})}
++      if(network==='grpc')stream.grpcSettings={serviceName:q.get('serviceName')||'',authority:q.get('authority')||''}
++      if(security==='tls')stream.tlsSettings={serverName:q.get('sni')||'',...(q.get('fp')?{fingerprint:q.get('fp')}:{}) ,...(q.get('alpn')?{alpn:q.get('alpn')!.split(',')}:{})}
++      if(security==='reality')stream.realitySettings={serverName:q.get('sni')||'',fingerprint:q.get('fp')||'chrome',password:q.get('pbk')||'',shortId:q.get('sid')||'',spiderX:q.get('spx')||''}
++      outbound={protocol:'vless',settings:{address:url.hostname.replace(/^\[|\]$/g,''),port:Number(url.port),id:decodeURIComponent(url.username),encryption:q.get('encryption')||'none',...(q.get('flow')?{flow:q.get('flow')}:{})},streamSettings:stream}
++    }
++    const tag=importTag.value.trim()||String(outbound.tag||'')
++    if(!tag)throw Error('تگ خروجی را مشخص کنید')
++    outbound.tag=tag
++    if(reverseTag.value.trim()){
++      if(outbound.protocol!=='vless'||!outbound.settings||typeof outbound.settings!=='object')throw Error('Reverse بومی فقط برای VLESS است')
++      outbound.settings={...outbound.settings,reverse:{tag:reverseTag.value.trim()}}
++    }
++    const current=Array.isArray(draft.value.outbounds)?draft.value.outbounds:[]
++    if(current.some((o:Config)=>o.tag===tag))throw Error('تگ خروجی تکراری است')
++    draft.value={...draft.value,outbounds:[...current,outbound]};tab.value='outbounds';sync()
++    outboundImport.value='';importTag.value='';reverseTag.value='';note.value='خروجی به پیش‌نویس افزوده شد؛ اعتبارسنجی کنید.';error.value=''
++  }catch(e){error.value=String(e)}
++}
++function exportFile(){
++  try{
++    commitEditor()
++    const url=URL.createObjectURL(new Blob([stringify(draft.value)],{type:'application/json'}))
++    const a=document.createElement('a');a.href=url;a.download='iranpro-xray.json';a.click();URL.revokeObjectURL(url)
++  }catch(e){error.value=String(e)}
++}
++onMounted(()=>request('status'))
++</script>
++<template>
++  <div class="xray-workspace" dir="rtl">
++    <header class="head">
++      <div><h2>مدیریت Xray مستقل</h2><p dir="ltr">{{version||'IranPro Xray'}}</p></div>
++      <span class="state" :class="{running:state==='active'}">{{state==='active'?'فعال':state==='unknown'?'نامشخص':'متوقف / '+state}}</span>
++      <button :disabled="busy" @click="request('status')">بروزرسانی</button>
++    </header>
++    <div class="notice"><i class="pi pi-shield"/> این سرویس مستقل است. هسته کاربران هیدیفای، Psiphon و Bonding تغییر نمی‌کنند. ورودی فقط روی پورت‌های 20000 تا 20999 با احراز هویت؛ باز کردن فایروال به‌صورت خودکار انجام نمی‌شود.</div>
++    <div v-if="loaded" class="workspace">
++      <nav aria-label="بخش تنظیمات"><button v-for="[key,label] in tabs" :key="key" :class="{selected:tab===key}" :disabled="busy" @click="select(key)">{{label}}</button></nav>
++      <section>
++        <div class="toolbar"><h3>{{tabs.find(t=>t[0]===tab)?.[1]}}</h3>
++          <div class="buttons"><button :disabled="busy" @click="file?.click()">ورود JSON</button>
++          <button :disabled="busy" @click="exportFile()">خروجی JSON</button>
++          <button v-if="tab!=='all'" :disabled="busy" @click="removeSection()">حذف بخش</button>
++          <input ref="file" type="file" accept=".json,application/json" hidden @change="importFile"></div>
++        </div>
++        <div v-if="tab==='log'"><button :disabled="busy" @click="request('logs')">آخرین لاگ‌های سرویس مستقل</button><pre v-if="logs" dir="ltr" style="white-space:pre-wrap;max-height:300px;overflow:auto">{{logs}}</pre></div>
++        <div v-if="tab==='outbounds'" class="import-outbound">
++          <h4>ورود خروجی</h4>
++          <textarea v-model="outboundImport" class="link-input" dir="ltr" spellcheck="false" autocomplete="off" placeholder="vless://… یا JSON یک Outbound"/>
++          <div class="buttons"><input v-model="importTag" dir="ltr" placeholder="Outbound tag" aria-label="Outbound tag"/><input v-model="reverseTag" dir="ltr" placeholder="Reverse tag (optional)" aria-label="Reverse tag"/><button :disabled="busy||!outboundImport.trim()" @click="addOutbound()">افزودن به پیش‌نویس</button></div>
++          <small>برای سایر پروتکل‌ها و تنظیمات سفارشی از JSON استفاده کنید. ارتباط Reverse فقط با ترافیک از سمت مقابل اثبات می‌شود.</small>
++        </div>
++        <p v-if="tab==='routing'">قوانین و Balancerها را در شیء routing وارد کنید. ترتیب قواعد حفظ می‌شود.</p>
++        <p v-if="tab==='reverse'">Reverse قدیمی در این بخش؛ Reverse بومی VLESS را در settings ورودی یا خروجی تنظیم کنید.</p>
++        <textarea v-model="editor" :disabled="busy" dir="ltr" spellcheck="false" aria-label="Xray JSON configuration" autocomplete="off"/>
++        <div class="buttons actions">
++          <button :disabled="busy" @click="request('validate')">اعتبارسنجی Xray</button>
++          <button class="primary" :disabled="busy" @click="request('save')">ذخیره / اعمال مستقل</button>
++          <button :disabled="busy||state==='active'" @click="request('start')">شروع</button>
++          <button :disabled="busy||state!=='active'" @click="request('stop')">توقف</button>
++          <button :disabled="busy||!backup" @click="request('rollback')">بازگشت</button>
++        </div>
++        <div class="buttons">
++          <label for="probe-tag">تست HTTPS خروجی عادی</label>
++          <select id="probe-tag" v-model="outboundTag" :disabled="busy"><option value="">انتخاب خروجی</option><option v-for="tag in tags" :key="tag" :value="tag">{{tag}}</option></select>
++          <button :disabled="busy||!outboundTag" @click="request('test')">تست اتصال قبل از ذخیره</button>
++        </div>
++        <small>تست HTTPS از یک پردازش موقت و بدون پورت عمومی انجام می‌شود؛ زمان کل پاسخ است، نه ICMP. Reverse نیازمند ترافیک از سمت مقابل است.</small>
++        <small>ذخیره روی هسته غیرفعال آن را روشن نمی‌کند. اگر هسته مستقل فعال باشد، فقط همان سرویس بازراه‌اندازی می‌شود. کلیدهای API، Lua و دسترسی فایل میزبان مجاز نیستند.</small>
++      </section>
++    </div>
++    <p v-if="error" class="error" role="alert">{{error}}</p>
++    <p v-if="note" class="note" role="status">{{note}}</p>
++    <p v-if="busy" role="status">در حال پردازش…</p>
++  </div>
++</template>
++<style scoped>
++.xray-workspace{display:grid;gap:1rem}.head,.toolbar,.buttons{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}.head>div,.toolbar h3{flex:1;margin:0}.head h2,.head p{margin:0}.head p{font-size:.8rem;color:var(--p-text-muted-color);text-align:right}.state{padding:.35rem .7rem;border-radius:.5rem;background:var(--p-surface-200);color:#333}.state.running{background:#d6f4e4;color:#17633b}.notice{border:1px solid var(--p-content-border-color);border-inline-start:4px solid #399c77;background:var(--p-content-background);padding:1rem;border-radius:.5rem}.workspace{display:grid;grid-template-columns: minmax(140px,190px) minmax(0,1fr);gap:1rem}nav,section{border:1px solid var(--p-content-border-color);border-radius:.7rem;background:var(--p-content-background);padding:.8rem}nav{display:flex;flex-direction:column;gap:.35rem;align-self:start}button{border:1px solid var(--p-content-border-color);padding:.55rem .8rem;border-radius:.5rem;background:var(--p-content-background);color:var(--p-text-color);cursor:pointer}nav button{text-align:start;border-color:transparent}.selected,.primary{background:#187b55;color:#fff;border-color:#187b55}button:disabled{opacity:.5;cursor:not-allowed}section{display:grid;gap:.75rem;min-width:0}textarea{width:100%;min-height:400px;resize:vertical;font:13px/1.65 monospace;background:var(--p-surface-900);color:#daebdf;border:1px solid var(--p-content-border-color);border-radius:.5rem;padding:1rem;tab-size:2}.import-outbound{display:grid;gap:.5rem}.import-outbound h4{margin:0}.link-input{min-height:75px}.import-outbound input{border:1px solid var(--p-content-border-color);border-radius:.5rem;padding:.5rem;min-width:0;background:var(--p-content-background);color:var(--p-text-color)}.error{color:#d34e4e}.note{color:#278761}small{color:var(--p-text-muted-color)}@media(max-width:720px){.workspace{grid-template-columns:1fr}nav{flex-direction:row;flex-wrap:wrap}textarea{min-height:300px}}
++</style>
