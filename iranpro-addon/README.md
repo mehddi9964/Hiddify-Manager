@@ -294,3 +294,20 @@ Native parallel fixture:
 ```bash
 XRAY_BIN=/path/to/xray python3 iranpro-addon/reverse/test_candidate.py
 ```
+
+### Manual ping-only interface (current default)
+
+The Tunnel page now offers one-click **Ping configuration** before saving and
+**Ping** on the stored Reverse configuration. No monitoring agent or background
+test is needed; no production service is restarted. The reported milliseconds
+are the TCP connection time from Hiddify to the specified domain and port
+(excluding DNS time). A private/local address is rejected, and the complete
+test is bounded by an eight-second subprocess timeout. This is endpoint
+reachability, not VLESS authentication or end-to-end Reverse RTT, especially
+when the destination is proxied through Cloudflare.
+
+The previous optional monitoring/test-agent UI has been retired. Updating the
+helper does not stop any existing service: if the previous optional agents were
+explicitly installed, administrators can disable just those units without
+restarting the live Reverse. New link saves no longer enable the old monitor
+configuration automatically.

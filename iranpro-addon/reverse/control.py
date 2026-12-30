@@ -115,6 +115,26 @@ def start_candidate(link):
     subprocess.run([SYSTEMCTL,"start",CANDIDATE_UNIT],env=ENV,timeout=8,check=True,capture_output=True)
     return {"candidate":{"phase":"starting","running":True,"config_valid":True}}
 
+def ping_link(raw=None):
+    local=blocked()
+    if raw is not None:
+        c=parse_link(raw,local)
+    elif FILE.is_file():
+        c=json.loads(FILE.read_text())
+    else:
+        raise ValueError("Import a link first")
+    settings=c["outbounds"][2]["settings"]
+    # No UUID or encryption key is sent to the tester. Hard timeout includes DNS.
+    payload={"host":settings["address"],"port":settings["port"],"blocked":local}
+    try:
+        p=subprocess.run([sys.executable,"-Es",str(Path(__file__).with_name("ping.py"))],
+            input=json.dumps(payload),capture_output=True,text=True,env=ENV,timeout=8,check=True)
+        return {"ping":json.loads(p.stdout)}
+    except subprocess.TimeoutExpired:
+        return {"ping":{"ok":False,"reason":"timeout"}}
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return {"ping":{"ok":False,"reason":"unavailable"}}
+
 def summary():
     result={"configured":False,"state":active(),"installed":True,"peer_verified":False}
     if FILE.is_file():
@@ -150,6 +170,7 @@ def handle(req):
     if not isinstance(req,dict) or set(req)-{"action","link"}:raise ValueError("Invalid request")
     a=req.get("action")
     if a=="status":return summary()
+    if a=="ping":return ping_link(req.get("link"))
     if a=="candidate-status":return {"candidate":candidate_status()}
     if a=="candidate-package":return {"peer_package":create_monitor_package(CANDIDATE)}
     if a=="candidate-start":return start_candidate(req.get("link"))
@@ -170,7 +191,6 @@ def handle(req):
     if a!="save":raise ValueError("Unknown action")
     if candidate_active():raise ValueError("Wait for candidate test to finish before saving")
     c=parse_link(req.get("link"),blocked())
-    if (MON/"peer.json").is_file():c=augment(c)
     validate(c)
     old=FILE.read_bytes() if FILE.is_file() else None
     prior=active()
