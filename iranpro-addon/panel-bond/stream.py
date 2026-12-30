@@ -98,8 +98,17 @@ class Stream:
         try:
             while lane.healthy:
                 frame=await lane.queue.get()
-                lane.writer.write(frame)
-                await asyncio.wait_for(lane.writer.drain(),8)
+                if lane.writer.is_closing():
+                    self.lose(lane)
+                    return
+                try:
+                    lane.writer.write(frame)
+                    await asyncio.wait_for(lane.writer.drain(),8)
+                except AttributeError:
+                    # asyncio SSL transport can detach its protocol between
+                    # abort() and a queued writer callback.
+                    self.lose(lane)
+                    return
                 self.wake.set()
         except (OSError,ConnectionError,asyncio.TimeoutError):self.lose(lane)
     async def lane_read(self,lane):
