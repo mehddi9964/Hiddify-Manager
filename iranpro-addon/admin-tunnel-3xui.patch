@@ -1,0 +1,17 @@
+--- a/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelView.vue
++++ b/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelView.vue
+@@ -84,10 +84,10 @@
+     </div>
+     <div v-if="tab==='bridge'" class="layout">
+       <section>
+-        <h3>وارد کردن لینک ثنایی</h3>
+-        <label for="reverse-link">لینک کانفیگ VLESS کاربر اختصاصی Reverse</label>
+-        <textarea id="reverse-link" v-model="link" dir="ltr" rows="4" autocomplete="off" spellcheck="false" placeholder="vless://…?type=ws&amp;security=tls" :disabled="busy"/>
+-        <p>دامنه، پورت، UUID، نوع انتقال و مسیر از لینک خوانده می‌شود. WS یا XHTTP با TLS معتبر یا رمزنگاری داخلی VLESS (ML-KEM). پورت ۸۰ فقط با رمزنگاری معتبر VLESS پذیرفته می‌شود. لینک اشتراک و REALITY پذیرفته نمی‌شود.</p>
++        <h3>وارد کردن خروجی ثنایی</h3>
++        <label for="reverse-link">لینک VLESS یا JSON خروجی اختصاصی Reverse</label>
++        <textarea id="reverse-link" v-model="link" dir="ltr" rows="4" autocomplete="off" spellcheck="false" placeholder="vless://… یا JSON خروجی VLESS" :disabled="busy"/>
++        <p>لینک یا JSON یک Outbound با Reverse Tag از بخش Xray Settings ثنایی را وارد کنید. Host و SNI خالی مانند ثنایی به Xray واگذار می‌شوند. WS یا XHTTP با TLS معتبر یا رمزنگاری داخلی VLESS (ML-KEM). پورت ۸۰ فقط با رمزنگاری معتبر VLESS پذیرفته می‌شود. لینک اشتراک، تنظیمات کامل Xray، گزینه‌های سفارشی ناسازگار و REALITY پذیرفته نمی‌شوند. مسیر خروجی امن و تگ داخلی هیدیفای حفظ می‌شوند.</p>
+         <button class="primary" :disabled="busy||!link.trim()||status?.installed===false" @click="control('save')">{{busy?'در حال بررسی…':'ذخیره و اتصال'}}</button>
+         <div class="actions ping-row">
+           <button :disabled="busy||!link.trim()||status?.installed===false" @click="control('ping')"><i class="pi pi-bolt"/> پینگ کانفیگ</button>

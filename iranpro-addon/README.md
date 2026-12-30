@@ -335,3 +335,19 @@ Reverse traffic) to enable counters. Updating the helper does not change them.
 Tests: `XRAY_BIN=/path/to/xray python3 -m unittest test_connection test_ping test_reverse`
 from `iranpro-addon/reverse`. The native fixture checks WS, XHTTP, and encrypted
 VLESS over WS plus genuine bidirectional bytes through Xray.
+
+### 3x-ui native outbound compatibility
+
+The normal Reverse importer follows the current 3x-ui VLESS link serializer:
+flat address/port/id/flow/encryption, explicit Reverse sniffing defaults,
+WS path/host/headers/heartbeat defaults and XHTTP mode/padding defaults.
+Empty Host and SNI are retained (the Xray dialer derives them from the address).
+The Tunnel form also accepts a single compatible VLESS Outbound JSON object
+copied from 3x-ui's Xray settings. Import only the dedicated Reverse outbound,
+not the full Xray config. The local outbound/Reverse tags and guarded public
+egress are intentionally retained. Non-default custom headers, sniffing,
+multiplex, TLS overrides and unrelated settings are rejected, not silently
+discarded. This does not change the main Hiddify Xray/hiddify-core outbounds,
+Psiphon/WARP/Tor, database or subscription configuration. An existing Reverse
+is not changed until an explicit save. The normalized shape alone does not
+resolve external network, DNS, HTTP redirect or Portal routing failures.

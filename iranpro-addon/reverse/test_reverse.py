@@ -87,7 +87,7 @@ class TestReverse(unittest.IsolatedAsyncioTestCase):
                     o["settings"].update(address="127.0.0.1",port=portal)
                     o["streamSettings"]["security"]="none"
                     o["streamSettings"].pop("tlsSettings",None)
-                    o["streamSettings"][transport+"Settings"].pop("host")
+                    self.assertEqual(o["streamSettings"][transport+"Settings"]["host"],"")
                     # ONLY in this local test: allow one echo service. Production blocks it.
                     for k in ("finalRules","firewall"):
                         c["outbounds"][1]["settings"][k].insert(0,{"action":"allow","network":"tcp","ip":["127.0.0.1"],"port":dest})

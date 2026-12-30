@@ -53,14 +53,27 @@ class TestLink(unittest.TestCase):
         for suffix in ("&type=tcp","&type=ws&allowInsecure=1","&type=ws&security=none","&type=ws&sni=other.example.com","&type=xhttp&extra=%7B%7D","&type=ws&path=%2Fbad%3Bcmd"):
             with self.subTest(suffix=suffix),self.assertRaises(ValueError):parse_link(self.base+suffix)
         with self.assertRaises(ValueError):parse_link("https://example.com/sub")
+    def test_3xui_native_outbound(self):
+        key=base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
+        enc="mlkem768x25519plus.native.0rtt."+key
+        raw={"protocol":"vless","tag":"external-tag","settings":{"address":"iran.example.com","port":80,"id":self.uid,"flow":"","encryption":enc,"reverse":{"tag":"foreign-tag","sniffing":{}}},"streamSettings":{"network":"ws","security":"none","wsSettings":{"host":"","path":"/","headers":{},"heartbeatPeriod":0}}}
+        imported=parse_link(json.dumps(raw))
+        link=parse_link(f"vless://{self.uid}@iran.example.com:80?type=ws&security=none&host=&encryption={enc}")
+        self.assertEqual(imported,link)
+        self.assertEqual(imported["outbounds"][2]["settings"]["reverse"],{"tag":"iranpro-reverse-in","sniffing":{}})
+        self.assertEqual(imported["outbounds"][2]["streamSettings"],raw["streamSettings"])
+        for extra in ({"routing":{}},{"sendThrough":"127.0.0.1"},{"protocol":"freedom"}):
+            with self.assertRaises(ValueError):parse_link(json.dumps({**raw,**extra}))
+        raw["streamSettings"]["wsSettings"]["headers"]={"Host":"other.example.com"}
+        with self.assertRaises(ValueError):parse_link(json.dumps(raw))
     def test_control_save_and_restore(self):
-        cfg=parse_link(self.base+"&type=ws")
+        cfg=control.stats_config(parse_link(self.base+"&type=ws"))
         with tempfile.TemporaryDirectory() as d:
             base=Path(d);file=base/"xray.json";file.write_text("OLD")
-            with patch.object(control,"BASE",base),patch.object(control,"FILE",file),patch.object(control,"active",return_value="active"),patch.object(control,"system"),patch.object(control,"blocked",return_value=[]),patch.object(control,"validate"),patch.object(control,"stable_start",side_effect=[RuntimeError("new failed"),None]):
+            with patch.object(control,"candidate_active",return_value=False),patch.object(control,"BASE",base),patch.object(control,"FILE",file),patch.object(control,"active",return_value="active"),patch.object(control,"system"),patch.object(control,"blocked",return_value=[]),patch.object(control,"validate"),patch.object(control,"stable_start",side_effect=[RuntimeError("new failed"),None]):
                 with self.assertRaises(RuntimeError):control.handle({"action":"save","link":self.base+"&type=ws"})
                 self.assertEqual(file.read_text(),"OLD")
-            with patch.object(control,"BASE",base),patch.object(control,"FILE",file),patch.object(control,"active",return_value="active"),patch.object(control,"system"),patch.object(control,"blocked",return_value=[]),patch.object(control,"validate"),patch.object(control,"stable_start"):
+            with patch.object(control,"candidate_active",return_value=False),patch.object(control,"BASE",base),patch.object(control,"FILE",file),patch.object(control,"active",return_value="active"),patch.object(control,"system"),patch.object(control,"blocked",return_value=[]),patch.object(control,"validate"),patch.object(control,"stable_start"):
                 res=control.handle({"action":"save","link":self.base+"&type=ws"})
                 self.assertEqual(json.loads(file.read_text()),cfg)
                 self.assertTrue(res["configured"])

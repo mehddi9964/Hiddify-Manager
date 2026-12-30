@@ -175,6 +175,7 @@ def test_link(raw=None):
     payload={"host":s["address"],"port":s["port"],"blocked":local,
              "transport":stream["network"],"security":stream["security"],
              "path":stream[stream["network"]+"Settings"]["path"],
+             "ws_host":stream[stream["network"]+"Settings"].get("host") or s["address"],
              "alpn":stream.get("tlsSettings",{}).get("alpn",[])}
     try:
         p=subprocess.run([sys.executable,"-Es",str(Path(__file__).with_name("connection.py"))],

@@ -11,7 +11,7 @@ import time
 
 def ws_upgrade(sock, host, port, path, deadline):
     key=base64.b64encode(os.urandom(16)).decode()
-    authority=host if port in (80,443) else f"{host}:{port}"
+    authority=host
     request=(f"GET {path} HTTP/1.1\r\nHost: {authority}\r\n"
              f"Upgrade: websocket\r\nConnection: Upgrade\r\n"
              f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n\r\n")
@@ -82,7 +82,7 @@ def probe(p):
                     if p["transport"]!="ws":return {**result,"reason":"xhttp-unverified"}
                     phase="websocket"
                     start=time.monotonic()
-                    ws=ws_upgrade(sock,host,port,p["path"],deadline)
+                    ws=ws_upgrade(sock,p.get("ws_host") or host,port,p["path"],deadline)
                     return {**result,**ws,"ws_ms":max(1,round((time.monotonic()-start)*1000))}
                 finally:
                     if sock is not raw:sock.close()

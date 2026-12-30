@@ -51,10 +51,11 @@ def config(domain, port, user_id, path, transport="ws", blocked=(), *, security=
              {"action": "block", "network": "tcp", "port": "25,465,587"},
              {"action": "allow", "network": "tcp,udp"}]
     stream = {"network": transport, "security": security,
-              transport + "Settings": {"host": domain, "path": path}}
-    if security=="tls":stream["tlsSettings"]={"serverName":domain}
+              transport + "Settings": {"host": "", "path": path, "headers": {}}}
+    if security=="tls":stream["tlsSettings"]={"serverName":"","fingerprint":"","alpn":[]}
+    if transport=="ws":stream["wsSettings"]["heartbeatPeriod"]=0
     if transport == "xhttp":
-        stream["xhttpSettings"]["mode"] = "auto"
+        stream["xhttpSettings"].update(mode="auto", xPaddingBytes="100-1000")
     return {"log": {"loglevel": "warning"}, "inbounds": [],
             "outbounds": [{"tag": "deny", "protocol": "blackhole"},
                           {"tag": "reverse-public-egress", "protocol": "freedom",
@@ -62,8 +63,8 @@ def config(domain, port, user_id, path, transport="ws", blocked=(), *, security=
                            "settings": {"finalRules": rules,
                                         "firewall": rules}},
                           {"tag": "iran-portal", "protocol": "vless", "settings": {
-                              "address": domain, "port": port, "id": user_id, "encryption": encryption,
-                              "reverse": {"tag": TAG}}, "streamSettings": stream}],
+                              "address": domain, "port": port, "id": user_id, "flow":"", "encryption": encryption,
+                              "reverse": {"tag": TAG,"sniffing":{}}}, "streamSettings": stream}],
             "routing": {"domainStrategy": "AsIs", "rules": [
                 {"type": "field", "inboundTag": [TAG], "network": "tcp,udp",
                  "outboundTag": "reverse-public-egress"}]}}
