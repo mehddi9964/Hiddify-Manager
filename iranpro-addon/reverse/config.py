@@ -51,7 +51,7 @@ def config(domain, port, user_id, path, transport="ws", blocked=(), *, security=
              {"action": "block", "network": "tcp", "port": "25,465,587"},
              {"action": "allow", "network": "tcp,udp"}]
     stream = {"network": transport, "security": security,
-              transport + "Settings": {"host": "", "path": path, "headers": {}}}
+              transport + "Settings": {"host": domain, "path": path, "headers": {}}}
     if security=="tls":stream["tlsSettings"]={"serverName":"","fingerprint":"","alpn":[]}
     if transport=="ws":stream["wsSettings"]["heartbeatPeriod"]=0
     if transport == "xhttp":

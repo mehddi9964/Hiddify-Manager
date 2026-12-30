@@ -10,6 +10,8 @@ import tempfile
 import unittest
 import uuid
 from config import config, TAG
+from link import parse_link
+from urllib.parse import urlencode
 from control import stats_config
 
 def port():
@@ -79,7 +81,7 @@ class TestReverse(unittest.IsolatedAsyncioTestCase):
                     encryption=re.search(r'"encryption": "([^"]+)"',generated).group(1)
                 with self.subTest(transport=transport),tempfile.TemporaryDirectory() as d:
                     base=Path(d)
-                    c=config("iran.example.com",80 if encrypted else 443,uid,"/reverse",transport,security="none" if encrypted else "tls",encryption=encryption)
+                    c=parse_link(f"vless://{uid}@iran.example.com:{80 if encrypted else 443}?"+urlencode({"type":transport,"security":"none" if encrypted else "tls","encryption":encryption,"path":"/reverse"}))
                     stats=port(); c=stats_config(c,stats)
                     prod=base/"production.json";prod.write_text(json.dumps(c))
                     subprocess.run([binary,"run","-test","-c",prod],env=env,check=True,capture_output=True,timeout=10)
@@ -87,7 +89,7 @@ class TestReverse(unittest.IsolatedAsyncioTestCase):
                     o["settings"].update(address="127.0.0.1",port=portal)
                     o["streamSettings"]["security"]="none"
                     o["streamSettings"].pop("tlsSettings",None)
-                    self.assertEqual(o["streamSettings"][transport+"Settings"]["host"],"")
+                    self.assertEqual(o["streamSettings"][transport+"Settings"]["host"],"iran.example.com")
                     # ONLY in this local test: allow one echo service. Production blocks it.
                     for k in ("finalRules","firewall"):
                         c["outbounds"][1]["settings"][k].insert(0,{"action":"allow","network":"tcp","ip":["127.0.0.1"],"port":dest})

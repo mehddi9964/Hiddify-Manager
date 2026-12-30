@@ -1,0 +1,615 @@
+diff --git a/hiddifypanel/admin_v2/src/core/layout/sakai/composables/useAdminMenu.ts b/hiddifypanel/admin_v2/src/core/layout/sakai/composables/useAdminMenu.ts
+index 1d750cc..1c92447 100644
+--- a/hiddifypanel/admin_v2/src/core/layout/sakai/composables/useAdminMenu.ts
++++ b/hiddifypanel/admin_v2/src/core/layout/sakai/composables/useAdminMenu.ts
+@@ -77,6 +77,7 @@ export function useAdminMenu() {
+         : [
+             { label: t('menu.dashboard'), icon: 'pi pi-fw pi-home', to: '/' },
+             ...serverItems('manager'),
++            ...(isSuperAdmin.value ? [{ label: 'IranPro Tunnel', icon: 'pi pi-fw pi-directions', to: '/tunnel' }] : []),
+             tools.value,
+           ],
+       // Domains, protocols, outbounds, settings, the proxy editor, then the rest (backup, apply, ...).
+diff --git a/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelView.vue b/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelView.vue
+new file mode 100644
+index 0000000..c3bdea1
+--- /dev/null
++++ b/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelView.vue
+@@ -0,0 +1,148 @@
++<script setup lang="ts">
++import { computed, onMounted, ref } from 'vue'
++type Ping={ok:boolean;ms?:number;reason?:string}
++type Connection={ok:boolean;config_valid?:boolean;tcp_ms?:number;ws_ms?:number;http_status?:number;tls?:boolean;reason?:string;flow?:{state:string;up?:number;down?:number}}
++type Status={ok:boolean;installed?:boolean;configured?:boolean;state?:string;domain?:string;port?:number;transport?:string;error?:string;ping?:Ping;connection?:Connection}
++const tab=ref<'bridge'|'portal'>('bridge')
++const status=ref<Status|null>(null)
++const link=ref('')
++const inputPing=ref<Ping|null>(null)
++const savedPing=ref<Ping|null>(null)
++const testedLink=ref('')
++const inputTest=ref<Connection|null>(null)
++const savedTest=ref<Connection|null>(null)
++const testRaw=ref('')
++const visibleTest=computed(()=>testRaw.value===link.value.trim()?inputTest.value:null)
++const transportLabel=(r:Connection)=>r.ok?'WebSocket تأیید شد · '+r.ws_ms+' ms':({dns:'خطای DNS',address:'آدرس غیرمجاز',connect:'اتصال TCP ناموفق',tls:'خطای TLS',alpn:'ALPN ناسازگار با WebSocket',websocket:'بدون پاسخ WebSocket',upgrade:'پاسخ WebSocket نامعتبر',response:'پاسخ ناقص',timeout:'پایان مهلت تست',unavailable:'تست در دسترس نیست','xhttp-unverified':'اتصال XHTTP هنوز تأیید نشده'}[r.reason??'']??'ناموفق')
++const flowLabel=(r:Connection)=>({observed:'ترافیک واقعی دوطرفه Reverse مشاهده شد',partial:'ترافیک یک‌طرفه مشاهده شد؛ اتصال کامل تأیید نشد','no-traffic':'در ۳ ثانیه ترافیکی مشاهده نشد؛ اتصال کامل تأیید نشد','not-active':'Reverse فعال نیست؛ احراز هویت تأیید نشد',different:'این کانفیگ روی سرویس فعال نیست؛ احراز هویت تأیید نشد','not-enabled':'آمار بومی در کانفیگ فعلی فعال نیست؛ با ذخیره بعدی فعال می‌شود','no-data':'آمار در دسترس نیست؛ اتصال کامل تأیید نشد',changed:'وضعیت سرویس حین تست تغییر کرد'}[r.flow?.state??'']??'اتصال کامل تأیید نشد')
++const visiblePing=computed(()=>testedLink.value===link.value.trim()?inputPing.value:null)
++const pingLabel=(p:Ping|null)=>!p?'—':p.ok?p.ms+' ms':({dns:'خطای DNS',address:'آدرس غیرمجاز',connect:'عدم پاسخ مقصد',timeout:'پایان مهلت',unavailable:'تست در دسترس نیست'}[p.reason??'']??'ناموفق')
++const busy=ref(false)
++const message=ref('')
++const error=ref('')
++const inboundTag=ref('inbound-test')
++const portalDomain=ref('')
++const portalPort=ref(8443)
++const portalPath=ref('/iranpro-reverse')
++const portalTransport=ref<'ws'|'xhttp'>('ws')
++const portalUuid=ref('')
++const generatedLink=computed(()=>{
++  if(!/^[a-zA-Z0-9.-]+$/.test(portalDomain.value)||!portalUuid.value||!portalPath.value.startsWith('/'))return ''
++  const q=new URLSearchParams({type:portalTransport.value,security:'tls',encryption:'none',host:portalDomain.value,sni:portalDomain.value,path:portalPath.value})
++  return 'vless://'+portalUuid.value+'@'+portalDomain.value+':'+portalPort.value+'?'+q.toString()+'#IranPro-Reverse'
++})
++function generateUuid(){portalUuid.value=crypto.randomUUID()}
++const route= computed(()=>JSON.stringify({type:'field',inboundTag:[inboundTag.value],outboundTag:'iranpro-reverse-out'},null,2))
++const client= computed(()=>JSON.stringify({id:portalUuid.value||'UUID_FROM_3X_UI',reverse:{tag:'iranpro-reverse-out'}},null,2))
++const stateLabel=computed(()=>({active:'در حال اجرا',inactive:'متوقف',failed:'خطا',activating:'در حال راه‌اندازی'}[status.value?.state??'']??'نامشخص'))
++async function control(action:'status'|'save'|'start'|'stop'|'ping'|'ping-saved'|'test'|'test-saved'){
++  if(busy.value)return
++  if(action==='save'&&status.value?.state==='active'&&!window.confirm('ذخیره کانفیگ جدید ممکن است کاربران تانل فعال را لحظه‌ای قطع کند. ادامه؟'))return
++  const raw=link.value.trim()
++  if(action==='ping'){testedLink.value=raw;inputPing.value=null}
++  if(action==='ping-saved')savedPing.value=null
++  if(action==='test'){testRaw.value=raw;inputTest.value=null}
++  if(action==='test-saved')savedTest.value=null
++  const match=window.location.pathname.match(/^\/([^/]+)\/admin\/v2(?:\/|$)/)
++  if(!match){error.value='مسیر پنل یافت نشد.';return}
++  busy.value=true;error.value='';message.value=''
++  try{
++    const options:RequestInit={credentials:'same-origin',cache:'no-store'}
++    if(action!=='status'){
++      options.method='POST';options.headers={'Content-Type':'application/json','X-IranPro-Tunnel':'1'}
++      options.body=JSON.stringify(action==='save'||action==='ping'||action==='test'?{action,link:raw}:action==='ping-saved'?{action:'ping'}:action==='test-saved'?{action:'test'}:{action})
++    }
++    const response=await fetch('/'+match[1]+'/admin/iranpro-tunnel/',options)
++    const result:Status=await response.json()
++    if(!result.ok){if(result.installed===false)status.value=result;throw Error(result.error||'عملیات ناموفق')}
++    if(action==='ping'||action==='ping-saved'){
++      if(!result.ping)throw Error('نتیجه پینگ دریافت نشد')
++      if(action==='ping')inputPing.value=result.ping
++      else savedPing.value=result.ping
++      return
++    }
++    if(action==='test'||action==='test-saved'){
++      if(!result.connection)throw Error('نتیجه تست دریافت نشد')
++      if(action==='test')inputTest.value=result.connection
++      else savedTest.value=result.connection
++      return
++    }
++    status.value=result
++    if(action==='save'){link.value='';savedPing.value=null;savedTest.value=null;inputTest.value=null;message.value='پیکربندی ذخیره شد.'}
++    if(action==='start'||action==='stop')savedTest.value=null
++    if(action==='stop')message.value='سرویس Reverse متوقف شد.'
++  }catch(e){error.value=e instanceof Error?e.message:'دسترسی به سرویس ممکن نیست.'}finally{busy.value=false}
++}
++onMounted(()=>control('status'))
++</script>
++<template>
++  <div class="tunnel" dir="rtl">
++    <header><div><h2>مدیریت تانل</h2><p>Reverse معمولی Xray · مستقل از Bonding</p></div><button :disabled="busy" @click="control('status')">بروزرسانی وضعیت</button></header>
++    <div class="tabs">
++      <button :class="{selected:tab==='bridge'}" @click="tab='bridge'"><i class="pi pi-globe"/> هیدیفای خارج (Bridge)</button>
++      <button :class="{selected:tab==='portal'}" @click="tab='portal'"><i class="pi pi-server"/> راهنمای ثنایی ایران (Portal)</button>
++    </div>
++    <div v-if="tab==='bridge'" class="layout">
++      <section>
++        <h3>وارد کردن خروجی ثنایی</h3>
++        <label for="reverse-link">لینک VLESS یا JSON خروجی اختصاصی Reverse</label>
++        <textarea id="reverse-link" v-model="link" dir="ltr" rows="4" autocomplete="off" spellcheck="false" placeholder="vless://… یا JSON خروجی VLESS" :disabled="busy"/>
++        <p>لینک یا JSON یک Outbound با Reverse Tag از بخش Xray Settings ثنایی را وارد کنید. Host و SNI خالی مانند ثنایی به Xray واگذار می‌شوند. WS یا XHTTP با TLS معتبر یا رمزنگاری داخلی VLESS (ML-KEM). پورت ۸۰ فقط با رمزنگاری معتبر VLESS پذیرفته می‌شود. لینک اشتراک، تنظیمات کامل Xray، گزینه‌های سفارشی ناسازگار و REALITY پذیرفته نمی‌شوند. مسیر خروجی امن و تگ داخلی هیدیفای حفظ می‌شوند.</p>
++        <button class="primary" :disabled="busy||!link.trim()||status?.installed===false" @click="control('save')">{{busy?'در حال بررسی…':'ذخیره و اتصال'}}</button>
++        <div class="actions ping-row">
++          <button :disabled="busy||!link.trim()||status?.installed===false" @click="control('ping')"><i class="pi pi-bolt"/> پینگ کانفیگ</button>
++          <button :disabled="busy||!link.trim()||status?.installed===false" @click="control('test')"><i class="pi pi-check-circle"/> تست اتصال کانفیگ</button>
++          <strong v-if="visiblePing" class="ping-value" :class="visiblePing.ok?'success':'notice'" role="status">{{pingLabel(visiblePing)}}</strong>
++        </div>
++        <div v-if="visibleTest" class="test-result" role="status">
++          <div class="success">ساختار کانفیگ: معتبر (Xray)</div>
++          <div :class="visibleTest.ok?'success':'notice'">{{transportLabel(visibleTest)}}<span v-if="visibleTest.http_status"> · HTTP {{visibleTest.http_status}}</span></div>
++          <div v-if="visibleTest.tcp_ms">TCP: {{visibleTest.tcp_ms}} ms<span v-if="visibleTest.tls"> · TLS معتبر</span></div>
++          <div :class="visibleTest.flow?.state==='observed'?'success':'notice'">{{flowLabel(visibleTest)}}</div>
++          <div v-if="visibleTest.flow?.up!==undefined">ترافیک نمونه: ارسال {{visibleTest.flow.up}} B / دریافت {{visibleTest.flow.down}} B</div>
++        </div>
++        <p>پینگ TCP به دامنه و پورت Portal؛ بدون ذخیره، تغییر تانل یا نصب عامل. پاسخ پینگ به تنهایی اثبات احراز هویت Reverse نیست.</p>
++        <p v-if="status?.installed===false" class="notice">ابتدا کنترل‌کننده را یک بار روی سرور نصب کنید: <code dir="ltr">bash /opt/hiddify-manager/iranpro-addon/install-reverse-ui.sh</code></p>
++      </section>
++      <section>
++        <h3>وضعیت Reverse</h3>
++        <span class="state" :class="{live:status?.state==='active'}">{{stateLabel}}</span>
++        <dl><dt>دامنه ایران</dt><dd dir="ltr">{{status?.domain||'—'}}</dd><dt>پورت</dt><dd>{{status?.port||'—'}}</dd><dt>انتقال</dt><dd>{{status?.transport||'—'}}</dd><dt>پینگ مقصد</dt><dd :class="savedPing?.ok?'success':''">{{pingLabel(savedPing)}}</dd></dl>
++        <div class="actions"><button :disabled="busy||!status?.configured" @click="control('ping-saved')"><i class="pi pi-bolt"/> پینگ</button><button :disabled="busy||!status?.configured" @click="control('test-saved')">تست اتصال فعال</button><button :disabled="busy||!status?.configured||status?.state==='active'" @click="control('start')">راه‌اندازی</button><button :disabled="busy||!status?.configured" @click="control('stop')">توقف</button></div>
++        <div v-if="savedTest" class="test-result" role="status">
++          <div class="success">ساختار کانفیگ: معتبر (Xray)</div>
++          <div :class="savedTest.ok?'success':'notice'">{{transportLabel(savedTest)}}<span v-if="savedTest.http_status"> · HTTP {{savedTest.http_status}}</span></div>
++          <div v-if="savedTest.tcp_ms">TCP: {{savedTest.tcp_ms}} ms<span v-if="savedTest.tls"> · TLS معتبر</span></div>
++          <div :class="savedTest.flow?.state==='observed'?'success':'notice'">{{flowLabel(savedTest)}}</div>
++          <div v-if="savedTest.flow?.up!==undefined">ترافیک نمونه: ارسال {{savedTest.flow.up}} B / دریافت {{savedTest.flow.down}} B</div>
++        </div>
++        <p>برای تأیید ترافیک واقعی، هنگام تست با یک کاربر ثنایی از مسیر Reverse اینترنت استفاده کنید. تست، سرویس را راه‌اندازی یا ری‌استارت نمی‌کند. پاسخ WebSocket به تنهایی تأیید UUID یا رمزنگاری نیست.</p>
++        <p>خروجی مستقیم سرور خارج است. کاربران و Core اصلی هیدیفای تغییر نمی‌کنند.</p>
++      </section>
++    </div>
++    <section v-else>
++      <h3>تنظیم Portal در ثنایی ایران</h3>
++      <p>در ثنایی یک ورودی VLESS با WS/XHTTP و TLS بسازید. یک کاربر اختصاصی برای Reverse تعریف کنید و Reverse Tag آن را برابر مقدار زیر بگذارید:</p>
++      <div class="portal-form">
++        <label>دامنه ایران<input v-model="portalDomain" dir="ltr" placeholder="reverse.example.com"/></label>
++        <label>پورت TLS<select v-model.number="portalPort"><option v-for="p in [443,2053,2083,2087,2096,8443]" :key="p" :value="p">{{p}}</option></select></label>
++        <label>انتقال<select v-model="portalTransport"><option value="ws">WebSocket</option><option value="xhttp">XHTTP</option></select></label>
++        <label>مسیر<input v-model="portalPath" dir="ltr"/></label>
++      </div>
++      <label>UUID اختصاصی<input v-model="portalUuid" dir="ltr" autocomplete="off" placeholder="UUID از ثنایی"/></label>
++      <button @click="generateUuid">ساخت UUID جدید</button>
++      <pre dir="ltr">{{client}}</pre>
++      <div v-if="generatedLink"><label>لینک کانفیگ مطابق این تنظیمات</label><textarea :value="generatedLink" readonly dir="ltr" rows="3"/><button @click="link=generatedLink;tab='bridge'">استفاده در زبانه Bridge</button></div>
++      <label for="user-inbound">تگ ورودی کاربران آزمایشی در ثنایی</label>
++      <input id="user-inbound" v-model="inboundTag" dir="ltr"/>
++      <p>قانون مسیریابی سمت ایران:</p>
++      <pre dir="ltr">{{route}}</pre>
++      <p>در ثنایی گواهی TLS معتبر، دامنه و پورت و UUID را مطابق این فرم تنظیم کنید. پس از ذخیره در ثنایی، لینک همان کاربر اختصاصی را کپی کرده و در زبانه Bridge وارد کنید. این راهنما تنظیمات ثنایی را از راه دور تغییر نمی‌دهد.</p>
++    </section>
++    <p v-if="error" class="notice" role="alert">{{error}}</p><p v-if="message" class="success" role="status">{{message}}</p>
++  </div>
++</template>
++<style scoped>
++.tunnel{display:grid;gap:1rem}.tunnel header{display:flex;align-items:center;justify-content:space-between;gap:1rem}.tunnel h2,.tunnel h3{margin:0 0 .6rem}.tunnel p{line-height:1.75;color:var(--p-text-muted-color);margin:.65rem 0}.tabs,.actions{display:flex;gap:.6rem;flex-wrap:wrap}.layout{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:1rem}.tunnel section{border:1px solid var(--p-content-border-color);border-radius:12px;padding:1.25rem;background:var(--p-content-background)}.tunnel button{border:1px solid var(--p-content-border-color);border-radius:9px;padding:.7rem 1rem;background:var(--p-content-background);cursor:pointer;color:inherit}.tunnel button:disabled{opacity:.5;cursor:not-allowed}.tunnel button.primary,.tunnel button.selected{background:#247e5b;color:white;border-color:#247e5b}.tunnel label{display:block;margin-bottom:.6rem}.portal-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:.8rem}.tunnel textarea,.tunnel input,.tunnel select{width:100%;border:1px solid var(--p-content-border-color);border-radius:8px;background:var(--p-content-background);color:inherit;padding:.8rem;font-family:monospace}.tunnel dl{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}.tunnel dd{margin:0;overflow-wrap:anywhere}.state{display:inline-block;background:var(--p-content-border-color);border-radius:16px;padding:.3rem .8rem}.state.live{color:#23875e}.notice{color:#b45309!important}.success{color:#23875e!important}.tunnel pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:.8rem;border-radius:8px;border:1px solid var(--p-content-border-color)}
++.test-result{display:grid;gap:.45rem;margin-top:.85rem;padding:.8rem;border:1px solid var(--p-content-border-color);border-radius:8px}.ping-row{margin-top:.75rem;align-items:center}.ping-value{font-variant-numeric:tabular-nums;direction:ltr}
++</style>
+diff --git a/hiddifypanel/admin_v2/src/features/outbounds/components/LocationManager.vue b/hiddifypanel/admin_v2/src/features/outbounds/components/LocationManager.vue
+new file mode 100644
+index 0000000..37a1e0e
+--- /dev/null
++++ b/hiddifypanel/admin_v2/src/features/outbounds/components/LocationManager.vue
+@@ -0,0 +1,131 @@
++<script setup lang="ts">
++import { computed, ref, watch } from 'vue'
++import { getHttp } from '@/core/api/client'
++import type { Outbound } from '../api'
++
++type Probe = {status:'ok'|'not_ready'|'unreachable'|'error'; latency_ms?:number|null; speed_mbps?:number|null; country?:string|null; ip?:string|null; reason?:string}
++const props = defineProps<{rows:Outbound[]; busy:boolean; configPending:boolean; readOnly:boolean}>()
++const emit = defineEmits<{select:[row:Outbound]; add:[]; addRegion:[code:string]; enableRegion:[row:Outbound]}>()
++const results = ref<Record<number,Probe>>({})
++const running = ref(false)
++const testing = ref<number[]>([])
++const search = ref('')
++const speed = ref(false)
++const lastTest = ref('')
++const chosen = ref<number|null>(null)
++const expected = (o:Outbound) => o.name.match(/^(?:tor|psiphon|warp)[\s:–-]+([A-Z]{2})(?:\s|$)/i)?.[1]?.toUpperCase()
++function valid(o:Outbound){const r=results.value[o.id];return r?.status==='ok'&&(!expected(o)||expected(o)===r.country)}
++const options = computed(()=>props.rows.filter(o=>provider(o)==='psiphon'))
++function provider(o:Outbound){
++  if (['tor','psiphon','warp','direct'].includes(o.mode)) return o.mode
++  const prefix=o.name.match(/^(tor|psiphon|warp)[\s:–-]/i)
++  return prefix ? prefix[1].toLowerCase() : 'custom'
++}
++const display = computed(()=> options.value.filter(o=>{
++  const r=results.value[o.id]
++  return (!search.value || [o.name,r?.country,r?.ip].some(x=>x?.toLowerCase().includes(search.value.trim().toLowerCase())))
++}).sort((a,b)=>(results.value[a.id]?.latency_ms??Infinity)-(results.value[b.id]?.latency_ms??Infinity)))
++const best = computed(()=>options.value.filter(valid).sort((a,b)=>(results.value[a.id].latency_ms??Infinity)-(results.value[b.id].latency_ms??Infinity))[0])
++const successful = computed(()=>options.value.filter(valid).length)
++const selected = computed(()=>options.value.find(o=>o.id===chosen.value))
++let revision=0
++watch(()=>props.rows,()=>{
++  revision++;results.value={};chosen.value=null;lastTest.value=''
++})
++const countryNames = new Intl.DisplayNames(['fa'],{type:'region'})
++// Candidate regions in the Hiddify app's Psiphon country selector, not a live availability claim.
++const psiphonRegions = 'AT AU BE BG CA CH CZ DE DK EE ES FI FR GB HR HU IE IN IT JP LV NL NO PL PT RO RS SE SG SK US'.split(' ')
++const regionRows = computed(()=>psiphonRegions.map(code=>({
++  code,
++  row:options.value.find(o=>provider(o)==='psiphon'&&expected(o)===code),
++})).filter(({code})=>!search.value||[code,country(code)].some(v=>v.toLowerCase().includes(search.value.trim().toLowerCase()))))
++
++function country(code?:string|null){return code?countryNames.of(code)+' · '+code:'—'}
++function label(o:Outbound){return (({tor:'Tor',warp:'WARP',psiphon:'Psiphon',direct:'Direct',custom:'Custom'} as Record<string,string>)[provider(o)]||'Custom')}
++async function test(o:Outbound, rev:number){
++  testing.value=[...testing.value,o.id]
++  try{
++    const {data}=await getHttp().post<Probe>('outbounds/'+o.id+'/probe/',{speed:speed.value},{timeout:30000})
++    if(rev===revision)results.value={...results.value,[o.id]:data}
++  } catch {
++    if(rev===revision)results.value={...results.value,[o.id]:{status:'error'}}
++  }finally{testing.value=testing.value.filter(i=>i!==o.id)}
++}
++async function scan(list:Outbound[]){
++  if(running.value||props.busy||props.configPending||props.readOnly)return
++  running.value=true; chosen.value=null
++  const rev=revision
++  try{
++    const pending=[...list]
++    await Promise.all(Array.from({length:Math.min(3,pending.length)}, async()=>{
++      while(pending.length&&rev===revision){const row=pending.shift();if(row)await test(row,rev)}
++    }))
++    if(rev===revision)lastTest.value=new Date().toLocaleString('fa-IR')
++  }finally{running.value=false}
++}
++function select(){
++  if(!selected.value||!valid(selected.value)||props.configPending)return
++  emit('select',selected.value)
++}
++function status(o:Outbound){
++  if(testing.value.includes(o.id))return 'در حال تست…'
++  const r=results.value[o.id]
++  return r?.status==='ok'?(valid(o)?'متصل':'کشور متفاوت'):r?.status==='not_ready'?'راه‌اندازی نشده':r?.status==='unreachable'?'ناموفق':r?.status==='error'?'خطای تست':'تست نشده'
++}
++</script>
++<template>
++  <section class="location-manager" dir="rtl">
++    <div class="loc-head">
++      <div><h2>مدیریت سایفون</h2><p>تست واقعی مسیر از VPS و انتخاب دستی خروجی پیش‌فرض</p></div>
++      <div class="loc-actions"><button class="primary" :disabled="running||busy||configPending||readOnly||!options.length" @click="scan(options)">{{running?'در حال تست…':'تست همه مسیرهای سایفون'}}</button></div>
++    </div>
++    <p v-if="configPending" role="status">ابتدا تغییرات ذخیره‌شده را با Apply Configs اعمال کنید، سپس مسیرها را دوباره تست کنید.</p>
++    <div class="loc-summary">
++      <div><small>خروجی‌های ثبت‌شده</small><strong>{{options.length}}</strong></div>
++      <div><small>مسیرهای تست‌شده سالم</small><strong>{{successful}}</strong></div>
++      <div><small>کمترین تأخیر</small><strong>{{best ? results[best.id].latency_ms+' ms':'—'}}</strong><span v-if="best">{{best.name}}</span></div>
++      <div><small>خروجی پیش‌فرض</small><strong>{{options.find(o=>o.is_default)?.name||'—'}}</strong></div>
++    </div>
++    <div class="loc-tools">
++      <input v-model="search" placeholder="جستجوی کشور، نام یا IP" aria-label="جستجو"/>
++      <label><input v-model="speed" type="checkbox" :disabled="running"/> تست سرعت (۲۵۶ KB)</label>
++    </div>
++    <div class="region-catalog">
++      <h3>کشورهای سایفون ({{psiphonRegions.length}})</h3>
++      <p>فهرست انتخاب کشور؛ اتصال هر کشور پس از فعال‌سازی، اعمال تنظیمات و تست واقعی مشخص می‌شود. برای حفظ منابع سرور، فقط کشورهای موردنیاز را روشن کنید.</p>
++      <div class="region-grid">
++        <div v-for="{code,row} in regionRows" :key="code" class="region-item">
++          <div><b>{{country(code)}}</b><small>{{row ? (!row.enabled ? 'غیرفعال' : status(row)) : 'ثبت نشده'}}</small></div>
++          <button v-if="!row" :disabled="busy||running||readOnly" @click="emit('addRegion',code)">افزودن</button>
++          <button v-else-if="!row.enabled" :disabled="busy||running||readOnly" @click="emit('enableRegion',row)">فعال‌سازی</button>
++          <button v-else :disabled="busy||running||configPending||readOnly" @click="scan([row])">تست</button>
++        </div>
++      </div>
++    </div>
++    <div class="loc-scroll"><table>
++      <thead><tr><th>انتخاب</th><th>خروجی</th><th>کشور مشاهده‌شده</th><th>IP خروجی</th><th>تأخیر HTTPS</th><th>سرعت Mbps</th><th>وضعیت</th><th></th></tr></thead>
++      <tbody><tr v-for="o in display" :key="o.id" :class="{selected:chosen===o.id}">
++        <td><input v-model="chosen" :value="o.id" type="radio" name="location" :disabled="!valid(o)||busy||running||configPending||readOnly" :aria-label="'انتخاب '+o.name"/></td>
++        <td><b>{{o.name}}</b><small>{{label(o)}}<span v-if="o.is_default"> · پیش‌فرض</span></small></td>
++        <td>{{country(results[o.id]?.country)}}</td>
++        <td dir="ltr">{{results[o.id]?.ip||'—'}}</td>
++        <td dir="ltr" :class="{good: results[o.id]?.status==='ok'}">{{results[o.id]?.latency_ms!=null?results[o.id].latency_ms+' ms':'—'}}</td>
++        <td>{{results[o.id]?.speed_mbps??'—'}}</td>
++        <td><span :class="{good:results[o.id]?.status==='ok'}" :title="results[o.id]?.reason">{{status(o)}}</span></td>
++        <td><button :disabled="running||busy||configPending||readOnly" @click="scan([o])">تست</button></td>
++      </tr><tr v-if="!display.length"><td colspan="8">خروجی مطابق فیلتر ثبت نشده است.</td></tr></tbody>
++    </table></div>
++    <div class="loc-footer"><div><p>آخرین تست: {{lastTest||'انجام نشده'}}</p><p>تست مسیر در حال اجرا را می‌سنجد؛ پس از هر تغییر ابتدا Apply Configs را اجرا کنید. کشور و IP حاصل از یک درخواست HTTPS است، نه تضمین ثابت ماندن IP. سایفون داخلی کشور خودکار دارد؛ برای کشور انتخابی از فهرست کشورها استفاده کنید.</p></div><button class="primary" :disabled="!selected||busy||running||configPending||readOnly" @click="select">انتخاب خروجی و اعمال تنظیمات</button></div>
++  </section>
++</template>
++<style scoped>
++.location-manager{padding:1.3rem;border:1px solid var(--p-content-border-color);border-radius:16px;background:var(--p-content-background);margin-bottom:1.3rem}
++.loc-head,.loc-tools,.loc-footer,.loc-actions{display:flex;align-items:center;justify-content:space-between;gap:.7rem;flex-wrap:wrap}
++.loc-head h2{margin:0 0 .4rem}.loc-head p,.loc-footer p{margin:.25rem 0;color:var(--p-text-muted-color);font-size:.87rem}
++.location-manager button,.location-manager input:not([type=radio]):not([type=checkbox]){background:var(--p-content-background);color:var(--p-text-color);border:1px solid var(--p-content-border-color);border-radius:9px;padding:.65rem .85rem;font:inherit}
++.location-manager button{cursor:pointer}.location-manager button.primary{background:#247e56;color:white;border-color:#247e56}.location-manager button:disabled{opacity:.45;cursor:not-allowed}
++.loc-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:.8rem;margin:1.2rem 0}
++.loc-summary>div{border:1px solid var(--p-content-border-color);border-radius:12px;padding:1rem;display:grid;gap:.4rem}.loc-summary strong{font-size:1.3rem}.loc-summary small,.loc-summary span,td small{color:var(--p-text-muted-color);display:block}
++.region-catalog{margin:1rem 0}.region-catalog h3{margin:.5rem 0}.region-catalog p,.region-item small{color:var(--p-text-muted-color);font-size:.85rem}.region-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.5rem}.region-item{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.65rem;border:1px solid var(--p-content-border-color);border-radius:8px}.region-item small{display:block}.loc-tabs{display:flex;gap:.3rem;flex-wrap:wrap}.loc-tabs button.active{background:#d9f0e2;color:#17603c;border-color:#a9d8bd}.loc-scroll{overflow:auto;margin:1rem 0}.loc-scroll table{border-collapse:collapse;width:100%;min-width:780px;font-size:.88rem;text-align:right}
++.loc-scroll td,.loc-scroll th{padding:.75rem .5rem;border-bottom:1px solid var(--p-content-border-color);white-space:nowrap}.loc-scroll th{color:var(--p-text-muted-color)}.loc-scroll tr.selected{background:#d9f0e222}.good{color:#2c9b68;font-weight:700}.loc-footer>div{flex:1;min-width:250px}
++</style>
+diff --git a/hiddifypanel/admin_v2/src/features/outbounds/views/OutboundsView.vue b/hiddifypanel/admin_v2/src/features/outbounds/views/OutboundsView.vue
+index d24d5f6..f8ae033 100644
+--- a/hiddifypanel/admin_v2/src/features/outbounds/views/OutboundsView.vue
++++ b/hiddifypanel/admin_v2/src/features/outbounds/views/OutboundsView.vue
+@@ -21,6 +21,7 @@
+     <Message v-else-if="loadError" severity="error" :closable="false">{{ loadError }}</Message>
+ 
+     <template v-else-if="state">
++      <LocationManager v-if="!state.managed_by_parent && isSuperAdmin" :rows="rows" :busy="busy" :config-pending="pendingApply !== 'nothing'" :read-only="false" @select="selectLocation" @add="openAdd('socks')" @add-region="addPsiphonRegion" @enable-region="(row) => toggleEnabled(row, true)" />
+       <p class="ob-howto"><i class="pi pi-info-circle" />{{ t('outbounds.howto') }}</p>
+       <Message
+         v-if="state.tor_available === false && state.outbounds.some((o) => o.mode === 'tor' && o.enabled)"
+@@ -159,6 +160,8 @@ import ApplyNotice from '@/shared/components/ApplyNotice.vue'
+ import { useDangerConfirm } from '@/shared/composables/useDangerConfirm'
+ import { apiErrorMessage } from '@/core/api/client'
+ import { strongerRestartMode, type RestartMode } from '@/shared/utils/restart-mode'
++import LocationManager from '@/features/outbounds/components/LocationManager.vue'
++import { isSuperAdmin } from '@/core/panelShell'
+ import OutboundDialog from '@/features/outbounds/components/OutboundDialog.vue'
+ import WarpTermsDialog from '@/features/outbounds/components/WarpTermsDialog.vue'
+ import { MODE_ICON, outboundsApi, type Outbound, type OutboundMode, type OutboundsState } from '@/features/outbounds/api'
+@@ -427,6 +430,21 @@ function toggleEnabled(o: Outbound, enabled: boolean) {
+   else go()
+ }
+ 
++function addPsiphonRegion(code: string) {
++  if (!isSuperAdmin.value || state.value?.managed_by_parent || busy.value || !/^[A-Z]{2}$/.test(code)) return
++  const name = 'Psiphon ' + code
++  if (rows.value.some(o => o.name === name)) return
++  // Save disabled: adding a country never changes the default or immediately starts a tunnel.
++  void run(() => outboundsApi.create({
++    name, mode: 'core_outbound', enabled: false,
++    config: JSON.stringify({ type: 'psiphon', egress_region: code, data_directory: 'data/psiphon-' + code.toLowerCase() }),
++  }), undefined, name + ' ثبت شد؛ فعال‌سازی و اعمال تنظیمات لازم است.')
++}
++
++function selectLocation(o: Outbound) {
++  confirm.require({ header: "انتخاب خروجی پیش‌فرض", message: "خروجی پیش‌فرض به "+o.name+" تغییر می‌کند؛ برای اجرا Apply Configs را بزنید.", icon: "pi pi-info-circle", rejectProps:{label:"لغو",severity:"secondary"}, acceptProps:{label:"انتخاب"}, accept:()=>makeDefault(o) })
++}
++
+ function makeDefault(o: Outbound) {
+   const go = () => void run(() => outboundsApi.makeDefault(o.id, o.mode === 'warp'), o.id, t('outbounds.nowDefault', { name: o.name }), o.id)
+   if (warpNeedsAcceptance(o)) requireWarpTerms(go)
+diff --git a/hiddifypanel/admin_v2/src/router/index.ts b/hiddifypanel/admin_v2/src/router/index.ts
+index f0bd286..4125b04 100644
+--- a/hiddifypanel/admin_v2/src/router/index.ts
++++ b/hiddifypanel/admin_v2/src/router/index.ts
+@@ -84,6 +84,12 @@ const routes = [
+         component: () => import('@/features/admins/views/MyAccountView.vue'),
+         beforeEnter: () => (isChildPanel.value ? { name: 'node-home' } : true),
+       },
++      {
++        path: 'tunnel',
++        name: 'iranpro-tunnel',
++        component: () => import('@/features/iranpro/views/TunnelView.vue'),
++        beforeEnter: () => !isSuperAdmin.value || isChildPanel.value ? { name: 'dashboard' } : true,
++      },
+       {
+         path: 'settings',
+         name: 'settings',
+diff --git a/hiddifypanel/panel/admin/__init__.py b/hiddifypanel/panel/admin/__init__.py
+index 2fd7219..6a7c68d 100644
+--- a/hiddifypanel/panel/admin/__init__.py
++++ b/hiddifypanel/panel/admin/__init__.py
+@@ -22,6 +22,8 @@ def init_app(app):
+         return redirect(hurl_for("admin.admin_v2"))
+ 
+     register_v2_routes(app, admin_bp)
++    from .iranpro_view import register_iranpro_routes
++    register_iranpro_routes(admin_bp)
+ 
+     app.register_blueprint(admin_bp, url_prefix="/<proxy_path>/admin/")
+     app.register_blueprint(admin_bp, name=f"child_{admin_bp.name}", url_prefix="/<proxy_path>/<int:child_id>/admin/")
+diff --git a/hiddifypanel/panel/admin/iranpro_view.py b/hiddifypanel/panel/admin/iranpro_view.py
+new file mode 100644
+index 0000000..d00e728
+--- /dev/null
++++ b/hiddifypanel/panel/admin/iranpro_view.py
+@@ -0,0 +1,49 @@
++"""Owner-only ordinary reverse tunnel management."""
++from flask import abort, jsonify, request
++from hiddifypanel import g, hutils
++from hiddifypanel.auth import login_required
++from hiddifypanel.models import Role
++
++def register_iranpro_routes(admin_bp):
++    @admin_bp.route("/iranpro-tunnel/", methods=["GET", "POST"])
++    @login_required(roles={Role.super_admin})
++    def iranpro_tunnel():
++        if hutils.node.is_child() or (g.get("child") and getattr(g.child,"id",0)!=0):
++            abort(403)
++        if request.method == "POST":
++            from urllib.parse import urlsplit
++            origin=request.headers.get("Origin", "")
++            # JSON + custom same-origin header defeats ordinary cross-site form submission.
++            if (request.headers.get("X-IranPro-Tunnel") != "1" or not request.is_json
++                    or urlsplit(origin).scheme != "https"
++                    or urlsplit(origin).netloc.lower() != request.host.lower()
++                    or request.headers.get("Sec-Fetch-Site") not in (None, "same-origin")):
++                abort(403)
++            if request.content_length is None or request.content_length > 8192:
++                abort(413)
++            body=request.get_json(silent=True)
++            if not isinstance(body,dict) or body.get("action") not in ("save","start","stop","ping","test"):
++                abort(400)
++        else:
++            body={"action":"status"}
++        result=tunnel_control(body)
++        response=jsonify(result)
++        response.headers["Cache-Control"]="no-store"
++        return response, (200 if result.get("ok") else 400)
++
++
++def tunnel_control(body):
++    """Fixed root-owned helper; credentials are sent through stdin, never argv."""
++    import json
++    import subprocess
++    try:
++        proc=subprocess.run(["/usr/bin/sudo", "-n", "/usr/local/libexec/iranpro-reverse/control.py"],
++                            input=json.dumps(body), capture_output=True, text=True, timeout=60)
++        if proc.returncode:
++            return {"ok":False,"installed":False,"error":"Reverse control helper unavailable"}
++        data=json.loads(proc.stdout)
++        if not isinstance(data,dict):
++            raise ValueError
++        return data
++    except (OSError, ValueError, subprocess.TimeoutExpired):
++        return {"ok":False,"installed":False,"error":"Reverse control helper unavailable"}
+diff --git a/hiddifypanel/panel/commercial/restapi/v2/admin/__init__.py b/hiddifypanel/panel/commercial/restapi/v2/admin/__init__.py
+index 4048990..99e36e7 100644
+--- a/hiddifypanel/panel/commercial/restapi/v2/admin/__init__.py
++++ b/hiddifypanel/panel/commercial/restapi/v2/admin/__init__.py
+@@ -73,11 +73,12 @@ def init_app(app):
+ 
+         from hiddifypanel.proxy_v3.outbounds import subscribe_events as subscribe_outbound_events
+ 
+-        from .outbounds_api import OutboundApi, OutboundDefaultApi, OutboundOrderApi, OutboundResetApi, OutboundsApi, OutboundWarpTermsApi
++        from .outbounds_api import OutboundApi, OutboundDefaultApi, OutboundOrderApi, OutboundResetApi, OutboundsApi, OutboundWarpTermsApi, OutboundProbeApi
+ 
+         bp.add_url_rule("/outbounds/", view_func=OutboundsApi)
+         bp.add_url_rule("/outbounds/warp-terms/", view_func=OutboundWarpTermsApi)
+         bp.add_url_rule("/outbounds/order/", view_func=OutboundOrderApi)
++        bp.add_url_rule("/outbounds/<int:outbound_id>/probe/", view_func=OutboundProbeApi)
+         bp.add_url_rule("/outbounds/<int:outbound_id>/", view_func=OutboundApi)
+         bp.add_url_rule("/outbounds/<int:outbound_id>/default/", view_func=OutboundDefaultApi)
+         bp.add_url_rule("/outbounds/<int:outbound_id>/reset/", view_func=OutboundResetApi)
+diff --git a/hiddifypanel/panel/commercial/restapi/v2/admin/outbounds_api.py b/hiddifypanel/panel/commercial/restapi/v2/admin/outbounds_api.py
+index 9926134..7538622 100644
+--- a/hiddifypanel/panel/commercial/restapi/v2/admin/outbounds_api.py
++++ b/hiddifypanel/panel/commercial/restapi/v2/admin/outbounds_api.py
+@@ -327,6 +327,8 @@ class OutboundDefaultApi(_RequireModifyOutbounds, MethodView):
+         row = _get_row(outbound_id)
+         if row.mode == OutboundMode.block:
+             abort(400, "Block can not be the default: it would block everything")
++        if row.mode == OutboundMode.tor and not ob.tor_available():
++            abort(400, "Tor is not installed on this server")
+         body = request.get_json(silent=True) or {}
+         _note_warp_terms(child_id, body)
+         _block_warp_until_terms(child_id, row, row.mode == OutboundMode.warp)
+@@ -373,3 +375,51 @@ class OutboundResetApi(_RequireModifyOutbounds, MethodView):
+         db.session.commit()
+         _changed()
+         return _mutated(child_id)
++
++
++class OutboundProbeApi(_RequireModifyOutbounds, MethodView):
++    """Owner-only live test of one saved outbound; no arbitrary test host / destination."""
++    decorators = [login_required({Role.super_admin})]
++
++    def post(self, outbound_id: int):
++        from hiddifypanel.proxy_v3.iranpro_probe import Target, probe
++        _parent_only()
++        row = _get_row(outbound_id)
++        mode = str(row.mode)
++        if mode == "block":
++            abort(400, "Block cannot be probed")
++        if mode == "warp":
++            if not ob.warp_terms_accepted(_child_id()) or not row.enabled:
++                return {"status":"not_ready", "reason":"Enable WARP, accept its terms and apply first"}
++            target = Target(mode)
++        elif mode == "direct":
++            target = Target(mode)
++        elif mode == "socks":
++            target = Target(mode, row.host or "", int(row.port or 0), row.username or "", row.password or "")
++        elif row.mode in CUSTOM_CONFIG_MODES:
++            if not row.enabled:
++                return {"status":"not_ready", "reason":"Enable and apply the bridge first"}
++            target = Target(mode, "127.0.0.1", custom_config.bridge_port(row.id))
++        elif mode in ("tor", "psiphon"):
++            if not row.enabled:
++                return {"status":"not_ready", "reason":"Enable and apply this outbound first"}
++            if mode == "tor" and not ob.tor_available():
++                return {"status":"not_ready", "reason":"Tor is not installed"}
++            ep = ob.default_endpoint(row.mode)
++            target = Target(mode, "127.0.0.1", int(ep.get("port") or 0))
++        else:
++            return {"status":"not_ready", "reason":"Unsupported outbound"}
++        # Bounded concurrent requests per process; frontend also runs a small queue.
++        if not _probe_slots.acquire(blocking=False):
++            abort(429, "Too many concurrent outbound tests")
++        try:
++            body = request.get_json(silent=True)
++            if body is not None and not isinstance(body, dict):
++                abort(400, "Expected a JSON object")
++            return probe(target, bool(body and body.get("speed") is True))
++        finally:
++            _probe_slots.release()
++
++
++from threading import BoundedSemaphore
++_probe_slots = BoundedSemaphore(4)
+diff --git a/hiddifypanel/proxy_v3/iranpro_probe.py b/hiddifypanel/proxy_v3/iranpro_probe.py
+new file mode 100644
+index 0000000..ef58e40
+--- /dev/null
++++ b/hiddifypanel/proxy_v3/iranpro_probe.py
+@@ -0,0 +1,95 @@
++"""Bounded HTTPS probes through already configured outbounds, never browser-supplied URLs."""
++from __future__ import annotations
++import ipaddress
++import json
++import math
++import os
++import re
++import subprocess
++from dataclasses import dataclass
++
++TRACE = "https://www.cloudflare.com/cdn-cgi/trace"
++SPEED = "https://speed.cloudflare.com/__down?bytes=262144"
++MARK = "\nIRANPRO_METRICS:"
++COUNTRY = re.compile(r"^[A-Z]{2}$")
++
++@dataclass(frozen=True)
++class Target:
++    mode: str
++    host: str = ""
++    port: int = 0
++    username: str = ""
++    password: str = ""
++
++def _config_value(value: str) -> str:
++    # curl config quoted value. Never put proxy credentials in process arguments.
++    if any(ord(c) < 32 or ord(c) == 127 for c in value):
++        raise ValueError("Invalid proxy credential")
++    return json.dumps(value, ensure_ascii=False)
++
++def _transport(t: Target):
++    if t.mode == "direct":
++        return []
++    if t.mode == "warp":
++        return ["--interface", "if!warp"]
++    if not t.host or not 1 <= t.port <= 65535:
++        raise ValueError("No configured SOCKS endpoint")
++    # Only ordinary hostname or literal IP, no URL or options accepted.
++    host = t.host.strip("[]")
++    try:
++        addr = ipaddress.ip_address(host)
++        if addr.version == 6:
++            host = f"[{addr}]"
++    except ValueError:
++        if not re.fullmatch(r"[A-Za-z0-9._-]{1,253}", host):
++            raise ValueError("Invalid SOCKS hostname")
++    return ["--proxy", f"socks5h://{host}:{t.port}"]
++
++def _get(t: Target, url: str, size: int, speed: bool = False):
++    args = ["curl", "-q", "--silent", "--show-error", "--fail", "--proto", "=https",
++            "--connect-timeout", "6", "--max-time", "10", "--max-filesize", str(size),
++            "--noproxy", "", "--proxy", "", "--config", "-"]
++    args += _transport(t)
++    config = ""
++    if t.username:
++        config = "proxy-user = " + _config_value(t.username + ":" + t.password) + "\n"
++    if speed:
++        args += ["--output", os.devnull]
++    args += ["--write-out", MARK + "%{http_code}:%{time_total}:%{speed_download}:%{size_download}", "--url", url]
++    env = {k:v for k,v in os.environ.items() if not k.lower().endswith("_proxy") and k.lower() not in ("no_proxy", "sslkeylogfile")}
++    proc = subprocess.run(args, input=config, text=True, capture_output=True, timeout=12, env=env)
++    if proc.returncode:
++        raise ValueError("HTTPS connection failed")
++    body, sep, metrics = proc.stdout.rpartition(MARK)
++    if not sep:
++        raise ValueError("Missing probe metrics")
++    status, elapsed, rate, count = metrics.strip().split(":")
++    if status != "200":
++        raise ValueError("Unexpected HTTP response")
++    values = tuple(float(v) for v in (elapsed, rate, count))
++    if not all(math.isfinite(v) and v >= 0 for v in values):
++        raise ValueError("Invalid metrics")
++    return body, values
++
++def probe(t: Target, measure_speed: bool = False) -> dict:
++    try:
++        body, (elapsed, _, _) = _get(t, TRACE, 16384)
++        trace = dict(line.split("=", 1) for line in body.splitlines() if "=" in line)
++        ip = str(ipaddress.ip_address(trace["ip"]))
++        country = trace.get("loc", "")
++        if not COUNTRY.fullmatch(country):
++            raise ValueError("Missing exit location")
++        if t.mode == "warp" and trace.get("warp") not in ("on", "plus"):
++            raise ValueError("WARP exit not verified")
++        result = {"status":"ok", "latency_ms":round(elapsed * 1000), "country":country,
++                  "ip":ip, "speed_mbps":None}
++        if measure_speed:
++            try:
++                _, (_, rate, count) = _get(t, SPEED, 262144, True)
++                if count == 262144:
++                    result["speed_mbps"] = round(rate * 8 / 1e6, 2)
++            except (ValueError, OSError, subprocess.SubprocessError):
++                pass
++        return result
++    except (ValueError, KeyError, OSError, subprocess.SubprocessError):
++        return {"status":"unreachable", "latency_ms":None, "country":None, "ip":None, "speed_mbps":None}

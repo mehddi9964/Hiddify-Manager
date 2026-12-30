@@ -38,6 +38,7 @@ class TestLink(unittest.TestCase):
         self.assertEqual(out["settings"]["encryption"],enc)
         self.assertEqual(out["settings"]["port"],80)
         self.assertEqual(out["streamSettings"]["security"],"none")
+        self.assertEqual(out["streamSettings"]["wsSettings"]["host"],"iran.example.com")
         self.assertNotIn("tlsSettings",out["streamSettings"])
         with self.assertRaises(ValueError):parse_link(f"vless://{uid}@iran.example.com:80?security=none&encryption=none&type=ws")
         with self.assertRaises(ValueError):parse_link(f"vless://{uid}@iran.example.com:80?security=none&encryption=mlkem768x25519plus.native.0rtt.invalid&type=ws")
@@ -61,7 +62,8 @@ class TestLink(unittest.TestCase):
         link=parse_link(f"vless://{self.uid}@iran.example.com:80?type=ws&security=none&host=&encryption={enc}")
         self.assertEqual(imported,link)
         self.assertEqual(imported["outbounds"][2]["settings"]["reverse"],{"tag":"iranpro-reverse-in","sniffing":{}})
-        self.assertEqual(imported["outbounds"][2]["streamSettings"],raw["streamSettings"])
+        self.assertEqual(imported["outbounds"][2]["streamSettings"]["wsSettings"]["host"],"iran.example.com")
+        self.assertEqual(imported["outbounds"][2]["streamSettings"]["wsSettings"]["path"],raw["streamSettings"]["wsSettings"]["path"])
         for extra in ({"routing":{}},{"sendThrough":"127.0.0.1"},{"protocol":"freedom"}):
             with self.assertRaises(ValueError):parse_link(json.dumps({**raw,**extra}))
         raw["streamSettings"]["wsSettings"]["headers"]={"Host":"other.example.com"}

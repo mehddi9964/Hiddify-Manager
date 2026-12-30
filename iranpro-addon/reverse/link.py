@@ -34,7 +34,7 @@ def parse_link(raw, blocked=()):
     if unsupported:raise ValueError("This link has unsupported parameters; export an ordinary VLESS link")
     c=config(u.hostname,u.port,unquote(u.username),(q.get("path") or "/"),typ,blocked,security=security,encryption=encryption)
     stream=c["outbounds"][2]["streamSettings"]
-    stream[typ+"Settings"]["host"]=q.get("host","")
+    stream[typ+"Settings"]["host"]=q.get("host") or u.hostname
     if security=="tls":stream["tlsSettings"]["serverName"]=q.get("sni","")
     if q.get("fp") not in (None,"","chrome","firefox","safari","edge","ios","android","random","randomized"):
         raise ValueError("Unsupported TLS fingerprint")

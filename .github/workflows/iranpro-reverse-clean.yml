@@ -1,0 +1,69 @@
+name: IranPro clean Reverse and Psiphon
+on:
+  push:
+    branches: [iranpro-reverse-clean]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Apply only Reverse and Psiphon
+        run: |
+          bash iranpro-addon/apply-admin-overlay.sh services/panel/src
+          bash iranpro-addon/apply-admin-overlay.sh services/panel/src
+      - name: Build Admin V2
+        working-directory: services/panel/src/hiddifypanel/admin_v2
+        run: |
+          npm ci
+          npm run build:vite
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hiddify-admin-reverse-clean
+          path: services/panel/src/hiddifypanel/static/admin-v2/
+          if-no-files-found: error
+  native-reverse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: mehddi9964/3x-ui
+          ref: 146149e1948139b4af50cb2330ef3de7d34fc7ee
+          path: xui-source
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: xui-source/go.mod
+      - name: Compile exactly the core selected by 3x-ui
+        working-directory: xui-source
+        run: |
+          mkdir -p "$RUNNER_TEMP/reverse-core"
+          go build -o "$RUNNER_TEMP/reverse-core/xray" github.com/xtls/xray-core/main
+          "$RUNNER_TEMP/reverse-core/xray" version
+          curl -fsSL --retry 3 https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip -o "$RUNNER_TEMP/reverse-assets.zip"
+          unzip -jo "$RUNNER_TEMP/reverse-assets.zip" geoip.dat geosite.dat -d "$RUNNER_TEMP/reverse-core"
+      - name: Test real encrypted ordinary Reverse with disposable loopback peers
+        run: |
+          XRAY_BIN="$RUNNER_TEMP/reverse-core/xray" python3 -m unittest discover -s iranpro-addon/reverse -v
+      - name: Package core and reverse helpers
+        run: |
+          mkdir -p candidate
+          cp "$RUNNER_TEMP/reverse-core/xray" candidate/
+          cp "$RUNNER_TEMP/reverse-core/"*.dat candidate/
+          cp -a iranpro-addon/reverse candidate/
+          sha256sum candidate/xray candidate/*.dat > candidate/SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hiddify-clean-reverse-core-amd64
+          path: candidate/
+          if-no-files-found: error
