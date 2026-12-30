@@ -220,3 +220,42 @@ Reverse client UUID. A helper-only update can be installed without restarting
 the panel or any existing tunnel: run `install-reverse-ui.sh` from the updated
 addon and paste the link in the existing Tunnel form. The UI text is updated
 on the next Admin V2 build.
+
+### Real Reverse health, latency, throughput and traffic
+
+Install the updated root helper and rebuild the Admin V2 overlay. In **Tunnel >
+Bridge > Real tunnel monitoring**, explicitly enable monitoring after importing
+the reverse link. Only the standalone Reverse unit is restarted if its config
+changes; users currently using that reverse can briefly disconnect. No main
+Hiddify service or database is modified by monitoring.
+
+On the Iranian 3x-ui server, create a dedicated SOCKS5 inbound bound **only** to
+127.0.0.1:18450, with its own tag. Route that inbound to the actual reverse
+outbound tag of the dedicated Reverse client (not direct egress). For example:
+
+```json
+{"type":"field","inboundTag":["inbound-18450"],"outboundTag":"iranpro-reverse-out"}
+```
+
+Use the actual tags in your 3x-ui configuration. Do not change production
+routing. Download the private peer JSON in the Hiddify admin, transfer it to
+Iran securely, then run from the updated Manager checkout in Iran:
+
+```bash
+bash iranpro-addon/install-iran-probe.sh /root/iranpro-reverse-peer.json
+```
+
+The probe performs pinned TLS and token authentication through the actual
+reverse. Heartbeats normally occur every 10 seconds, with a 35-second stale
+threshold; the counter represents observed outages, not every brief packet
+loss. Latency is application RTT (not ICMP). The manual speed test transfers
+2 MiB each direction, rate-limited to once a minute; results are indicative,
+not a maximum bandwidth guarantee. Counters report ordinary reverse egress
+bytes since the isolated Xray process starts, excluding the private test
+outbound. The monitor never automatically restarts user-facing services.
+The origin monitor and stats listener are loopback-only.
+
+Local integration test:
+```bash
+XRAY_BIN=/path/to/xray python3 iranpro-addon/reverse/test_monitor.py
+```

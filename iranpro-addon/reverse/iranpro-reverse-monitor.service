@@ -1,0 +1,27 @@
+[Unit]
+Description=IranPro Reverse private health and speed endpoint
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=iranpro-reverse-monitor
+RuntimeDirectory=iranpro-reverse-monitor
+RuntimeDirectoryMode=0700
+LoadCredential=peer.json:/etc/iranpro-reverse-monitor/peer.json
+LoadCredential=relay.crt:/etc/iranpro-reverse-monitor/relay.crt
+LoadCredential=relay.key:/etc/iranpro-reverse-monitor/relay.key
+ExecStart=/usr/bin/python3 -Es /usr/local/libexec/iranpro-reverse/monitor.py foreign %d
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=64M
+TasksMax=16
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
