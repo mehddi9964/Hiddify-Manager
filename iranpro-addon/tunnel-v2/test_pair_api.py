@@ -1,4 +1,5 @@
-import json, tempfile, unittest
+import json, tempfile, unittest, os, subprocess, re, uuid
+from urllib.parse import urlencode
 from pathlib import Path
 from unittest.mock import patch
 import pair_api as p
@@ -25,6 +26,30 @@ class PairAPI(unittest.TestCase):
         p.handle({'action':'v2-pair-revoke','pair_id':i})
         with self.assertRaises(ValueError):remote('info')
         self.assertEqual(p.authenticated(b['pair_id'],b['token'])['host'],'another.example.com')
+    @unittest.skipUnless(os.environ.get('XRAY_BIN'),'native core required')
+    def test_register_isolated_immutable(self):
+        a=self.issue();i=a['pair_id'];secret=a['token']
+        raw=subprocess.check_output([os.environ['XRAY_BIN'],'vlessenc'],text=True)
+        enc=re.search(r'"encryption":\s*"([^"]+)"',raw).group(1)
+        link='vless://'+str(uuid.uuid4())+'@ir.example.com:8080?'+urlencode({'type':'ws','security':'none','path':'/test','encryption':enc})
+        base=self.root/'profiles';base.mkdir()
+        profile={}
+        def command(action,**kw):
+            key=kw['i'];d=base/key
+            self.assertEqual(key,i+'-ws')
+            if action=='save':
+                d.mkdir();(d/'profile.json').touch()
+                profile.update(candidates=[p.m.parse_candidate(kw['primary'])],egress=kw['egress'])
+            if action=='peer-package':return {'token':'probe-only','certificate':'fixture'}
+            return {'ok':True}
+        with patch.object(p.m,'path',side_effect=lambda k:base/k),patch.object(p.m,'profile',return_value=profile),patch.object(p.m,'locked',side_effect=command) as calls:
+            req={'action':'v2-pair-remote','pair_id':i,'token':secret,'op':'register','mode':'ws','link':link}
+            self.assertTrue(p.handle(req)['ok'])
+            self.assertTrue(p.handle(req)['ok'])
+            self.assertEqual(sum(c.args[0]=='save' for c in calls.call_args_list),1)
+            with self.assertRaises(ValueError):p.handle({**req,'link':link.replace('8080','8081')})
+            with self.assertRaises(ValueError):p.handle({**req,'link':link.replace('test','modified')})
+            self.assertNotIn(secret,json.dumps(p.handle({'action':'v2-pair-list'})))
     def test_port_collision(self):
         self.issue()
         with self.assertRaises(ValueError):self.issue(ws='8443',tls='9000')
