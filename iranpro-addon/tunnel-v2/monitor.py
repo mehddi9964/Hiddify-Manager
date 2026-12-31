@@ -130,12 +130,13 @@ async def socks_connect(port,ctx):
     except BaseException:await close(w);raise
 
 def ms(start):return max(1,int((time.monotonic()-start)*1000))
-async def probe(token,ctx,port=SOCKS_PORT):
+async def probe(token,ctx,port=SOCKS_PORT,on_ready=None):
     t=time.monotonic();r,w=await socks_connect(port,ctx);connect=ms(t)
     try:
         t=time.monotonic();await send(w,token);mode=await exact(r,1);rtt=ms(t)
         if mode not in (b"P",b"S"):raise ValueError("invalid health response")
         await send(w,struct.pack("!II",rtt,connect))
+        if on_ready:on_ready()
         if mode==b"S":
             t=time.monotonic();await asyncio.wait_for(write_bytes(w,SPEED_BYTES),25)
             if await exact(r,1)!=b"A":raise OSError("speed ack")

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run a dedicated authenticated probe per tunnel; no public listener."""
-import argparse, asyncio, json, ssl
+import argparse, asyncio, json, ssl, os
 from pathlib import Path
 import monitor
+from peer_router import Router
 
 monitor.SPEED_BYTES = 8 * 1024 * 1024
 
@@ -20,10 +21,10 @@ async def main(a):
         if not 1<=a.socks_port<=65535:raise ValueError('Invalid SOCKS port')
         ctx=ssl.create_default_context(cadata=cfg['certificate'])
         ctx.minimum_version=ssl.TLSVersion.TLSv1_2
-        while True:
-            try:await monitor.probe(token,ctx,a.socks_port)
-            except (OSError,ValueError,asyncio.TimeoutError,asyncio.IncompleteReadError):pass
-            await asyncio.sleep(monitor.INTERVAL)
+        ports=[a.socks_port]
+        if a.backup_socks_port:ports.append(a.backup_socks_port)
+        if len(ports)==2 and not a.relay_port:raise ValueError('A backup SOCKS lane requires a distinct relay port')
+        await Router(ports,token,ctx).run(a.relay_port)
     else:
         ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version=ssl.TLSVersion.TLSv1_2
@@ -40,4 +41,6 @@ async def main(a):
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('role',choices=('server','peer'));p.add_argument('credentials')
     p.add_argument('--state');p.add_argument('--runtime');p.add_argument('--socks-port',type=int,default=18450)
+    p.add_argument('--backup-socks-port',type=int,default=int(os.environ.get('BACKUP_SOCKS_PORT','0')))
+    p.add_argument('--relay-port',type=int,default=int(os.environ.get('RELAY_PORT','0')))
     asyncio.run(main(p.parse_args()))

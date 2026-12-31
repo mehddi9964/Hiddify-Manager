@@ -11,7 +11,7 @@ case "$MODE" in
   *) echo "Usage: bash install.sh foreign [Xray binary] [assets directory] | iran"; exit 2;;
 esac
 install -d -m 755 "$LIB"
-install -m 644 "$HERE"/{monitor,health_v2,check_portal}.py "$LIB/"
+install -m 644 "$HERE"/{monitor,health_v2,check_portal,peer_router}.py "$LIB/"
 if [[ $MODE = foreign ]]; then
   CORE=${2:-/usr/local/libexec/iranpro-xray/26.12.22/xray}
   ASSETS=${3:-/opt/hiddify-manager/services/xray/bin}
@@ -22,7 +22,7 @@ if [[ $MODE = foreign ]]; then
   for f in geoip.dat geosite.dat; do
     [[ ! -f "$ASSETS/$f" ]] || install -m 644 "$ASSETS/$f" "$LIB/$f"
   done
-  install -m 644 "$HERE"/{config,link,psiphon_egress,manager}.py "$LIB/"
+  install -m 644 "$HERE"/{config,link,psiphon_egress,manager,panel_api}.py "$LIB/"
   install -d -m 700 /etc/iranpro-tunnel-v2 /etc/iranpro-tunnel-v2/profiles
   install -m 644 "$HERE"/iranpro-tunnel-v2@.service "$HERE"/iranpro-tunnel-health@.service "$HERE"/iranpro-tunnel-v2-reconcile.{service,timer} /etc/systemd/system/
   systemctl daemon-reload

@@ -12,16 +12,17 @@ index 1d750cc..1c92447 100644
        // Domains, protocols, outbounds, settings, the proxy editor, then the rest (backup, apply, ...).
 diff --git a/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelView.vue b/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelView.vue
 new file mode 100644
-index 0000000..c3bdea1
+index 0000000..0456ada
 --- /dev/null
 +++ b/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelView.vue
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,151 @@
 +<script setup lang="ts">
-+import { computed, onMounted, ref } from 'vue'
++import { computed, watch, ref } from 'vue'
++import TunnelV2View from './TunnelV2View.vue'
 +type Ping={ok:boolean;ms?:number;reason?:string}
 +type Connection={ok:boolean;config_valid?:boolean;tcp_ms?:number;ws_ms?:number;http_status?:number;tls?:boolean;reason?:string;flow?:{state:string;up?:number;down?:number}}
 +type Status={ok:boolean;installed?:boolean;configured?:boolean;state?:string;domain?:string;port?:number;transport?:string;error?:string;ping?:Ping;connection?:Connection}
-+const tab=ref<'bridge'|'portal'>('bridge')
++const tab=ref<'multi'|'bridge'|'portal'>('multi')
 +const status=ref<Status|null>(null)
 +const link=ref('')
 +const inputPing=ref<Ping|null>(null)
@@ -91,16 +92,18 @@ index 0000000..c3bdea1
 +    if(action==='stop')message.value='سرویس Reverse متوقف شد.'
 +  }catch(e){error.value=e instanceof Error?e.message:'دسترسی به سرویس ممکن نیست.'}finally{busy.value=false}
 +}
-+onMounted(()=>control('status'))
++watch(tab,t=>{if(t==='bridge')control('status')})
 +</script>
 +<template>
 +  <div class="tunnel" dir="rtl">
-+    <header><div><h2>مدیریت تانل</h2><p>Reverse معمولی Xray · مستقل از Bonding</p></div><button :disabled="busy" @click="control('status')">بروزرسانی وضعیت</button></header>
++    <header><div><h2>مدیریت تانل</h2><p>Reverse معمولی Xray · مستقل از Bonding</p></div><button v-if="tab!=='multi'" :disabled="busy" @click="control('status')">بروزرسانی وضعیت</button></header>
 +    <div class="tabs">
++      <button :class="{selected:tab==='multi'}" @click="tab='multi'">مدیریت چند تانل V2</button>
 +      <button :class="{selected:tab==='bridge'}" @click="tab='bridge'"><i class="pi pi-globe"/> هیدیفای خارج (Bridge)</button>
 +      <button :class="{selected:tab==='portal'}" @click="tab='portal'"><i class="pi pi-server"/> راهنمای ثنایی ایران (Portal)</button>
 +    </div>
-+    <div v-if="tab==='bridge'" class="layout">
++    <TunnelV2View v-if="tab==='multi'"/>
++    <div v-else-if="tab==='bridge'" class="layout">
 +      <section>
 +        <h3>وارد کردن خروجی ثنایی</h3>
 +        <label for="reverse-link">لینک VLESS یا JSON خروجی اختصاصی Reverse</label>
@@ -135,7 +138,7 @@ index 0000000..c3bdea1
 +          <div v-if="savedTest.flow?.up!==undefined">ترافیک نمونه: ارسال {{savedTest.flow.up}} B / دریافت {{savedTest.flow.down}} B</div>
 +        </div>
 +        <p>برای تأیید ترافیک واقعی، هنگام تست با یک کاربر ثنایی از مسیر Reverse اینترنت استفاده کنید. تست، سرویس را راه‌اندازی یا ری‌استارت نمی‌کند. پاسخ WebSocket به تنهایی تأیید UUID یا رمزنگاری نیست.</p>
-+        <p>خروجی مستقیم سرور خارج است. کاربران و Core اصلی هیدیفای تغییر نمی‌کنند.</p>
++        <p>این بخش مخصوص سرویس قدیمی است؛ خروجی آن از تنظیمات همان سرویس پیروی می‌کند.</p>
 +      </section>
 +    </div>
 +    <section v-else>
@@ -376,10 +379,10 @@ index 2fd7219..6a7c68d 100644
      app.register_blueprint(admin_bp, name=f"child_{admin_bp.name}", url_prefix="/<proxy_path>/<int:child_id>/admin/")
 diff --git a/hiddifypanel/panel/admin/iranpro_view.py b/hiddifypanel/panel/admin/iranpro_view.py
 new file mode 100644
-index 0000000..d00e728
+index 0000000..946c617
 --- /dev/null
 +++ b/hiddifypanel/panel/admin/iranpro_view.py
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,74 @@
 +"""Owner-only ordinary reverse tunnel management."""
 +from flask import abort, jsonify, request
 +from hiddifypanel import g, hutils
@@ -413,6 +416,31 @@ index 0000000..d00e728
 +        response.headers["Cache-Control"]="no-store"
 +        return response, (200 if result.get("ok") else 400)
 +
++    @admin_bp.route("/iranpro-tunnel-v2/", methods=["GET", "POST"])
++    @login_required(roles={Role.super_admin})
++    def iranpro_tunnel_v2():
++        if hutils.node.is_child() or (g.get("child") and getattr(g.child,"id",0)!=0):
++            abort(403)
++        if request.method == "POST":
++            from urllib.parse import urlsplit
++            origin=request.headers.get("Origin", "")
++            if (request.headers.get("X-IranPro-Tunnel") != "1" or not request.is_json
++                    or urlsplit(origin).scheme != "https"
++                    or urlsplit(origin).netloc.lower() != request.host.lower()
++                    or request.headers.get("Sec-Fetch-Site") not in (None, "same-origin")):
++                abort(403)
++            if request.content_length is None or request.content_length > 16384:
++                abort(413)
++            body=request.get_json(silent=True)
++            if not isinstance(body,dict) or body.get("action") not in ("v2-save","v2-start","v2-stop","v2-egress","v2-switch","v2-speed","v2-peer-package","v2-archive"):
++                abort(400)
++        else:
++            body={"action":"v2-status"}
++        result=tunnel_control(body)
++        response=jsonify(result)
++        response.headers["Cache-Control"]="no-store"
++        return response, (200 if result.get("ok") else 400)
++
 +
 +def tunnel_control(body):
 +    """Fixed root-owned helper; credentials are sent through stdin, never argv."""
@@ -420,7 +448,7 @@ index 0000000..d00e728
 +    import subprocess
 +    try:
 +        proc=subprocess.run(["/usr/bin/sudo", "-n", "/usr/local/libexec/iranpro-reverse/control.py"],
-+                            input=json.dumps(body), capture_output=True, text=True, timeout=60)
++                            input=json.dumps(body), capture_output=True, text=True, timeout=160 if body.get("action","").startswith("v2-") else 60)
 +        if proc.returncode:
 +            return {"ok":False,"installed":False,"error":"Reverse control helper unavailable"}
 +        data=json.loads(proc.stdout)
@@ -613,3 +641,139 @@ index 0000000..ef58e40
 +        return result
 +    except (ValueError, KeyError, OSError, subprocess.SubprocessError):
 +        return {"status":"unreachable", "latency_ms":None, "country":None, "ip":None, "speed_mbps":None}
+diff --git a/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelV2View.vue b/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelV2View.vue
+new file mode 100644
+index 0000000..35e7bb9
+--- /dev/null
++++ b/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelV2View.vue
+@@ -0,0 +1,130 @@
++<script setup lang="ts">
++import { computed, onMounted, onUnmounted, ref } from 'vue'
++type Profile={id:string;name:string;desired:boolean;running:boolean;healthy:boolean;health_state:string;last_seen?:number;rtt_ms?:number;speed?:{upload_mbps:number;download_mbps:number;at:number};disconnects:number;transport:string;domain:string;port:number;egress_mode:string;egress?:string;error?:string;backup:boolean;active_index:number;traffic:Record<string,number>}
++type Response={ok:boolean;installed?:boolean;error?:string;profiles?:Profile[];available_egress?:string[];default_egress?:string;updated_at?:number;peer_package?:Record<string,unknown>}
++const profiles=ref<Profile[]>([])
++const choices=ref<string[]>([])
++const defaultEgress=ref<string>()
++const installed=ref(true)
++const busy=ref(false)
++const loaded=ref(false)
++const error=ref('')
++const notice=ref('')
++const updated=ref<number>()
++const id=ref('')
++const name=ref('')
++const primary=ref('')
++const backup=ref('')
++const egress=ref('default')
++const editing=ref(false)
++const changedEgress=ref<Record<string,string>>({})
++const running=computed(()=>profiles.value.filter(p=>p.running).length)
++const healthy=computed(()=>profiles.value.filter(p=>p.healthy).length)
++const valid=computed(()=>/^[a-z0-9][a-z0-9-]{0,31}$/.test(id.value)&&!!name.value.trim()&&!!primary.value.trim()&&primary.value.length<=4096&&backup.value.length<=4096)
++const errors:Record<string,string>={'selected-egress-unavailable':'سایفون انتخاب‌شده در دسترس نیست؛ خروجی مستقیم بسته است.','reconcile-failed':'همگام‌سازی ناموفق؛ لاگ سرویس را بررسی کنید.'}
++const date=(v?:number)=>v?new Date(v*1000).toLocaleString('fa-IR'):'—'
++const bytes=(v?:number)=>v===undefined?'—':v>=1073741824?(v/1073741824).toFixed(2)+' GB':v>=1048576?(v/1048576).toFixed(2)+' MB':(v/1024).toFixed(1)+' KB'
++function apply(r:Response){
++  if(r.profiles){profiles.value=r.profiles;for(const key of Object.keys(changedEgress.value))if(!profiles.value.some(p=>p.id===key))delete changedEgress.value[key]}
++  if(r.available_egress)choices.value=r.available_egress
++  if(r.default_egress!==undefined)defaultEgress.value=r.default_egress
++  if(r.updated_at!==undefined)updated.value=r.updated_at
++  for(const p of profiles.value)if(changedEgress.value[p.id]===undefined)changedEgress.value[p.id]=p.egress_mode
++}
++async function request(action:string,fields:Record<string,string>={},quiet=false){
++  if(busy.value)return
++  const match=window.location.pathname.match(/^\/([^/]+)\/admin\/v2(?:\/|$)/)
++  if(!match){error.value='مسیر پنل یافت نشد';return}
++  busy.value=true
++  if(!quiet){error.value='';notice.value=''}
++  try{
++    const options:RequestInit={credentials:'same-origin',cache:'no-store'}
++    if(action!=='v2-status'){
++      options.method='POST';options.headers={'Content-Type':'application/json','X-IranPro-Tunnel':'1'}
++      options.body=JSON.stringify({action,...fields})
++    }
++    const r:Response=await (await fetch('/'+match[1]+'/admin/iranpro-tunnel-v2/',options)).json()
++    installed.value=r.installed!==false
++    if(!r.ok)throw Error(r.error||'عملیات ناموفق')
++    apply(r);loaded.value=true
++    if(action==='v2-save'){
++      primary.value='';backup.value='';id.value='';name.value='';editing.value=false;egress.value='default'
++      notice.value='تنظیمات ذخیره شد؛ برای تانل جدید دکمه راه‌اندازی را بزنید.'
++    }else if(action==='v2-speed')notice.value='تست سرعت ثبت شد؛ نتیجه پس از پروب بعدی نمایش داده می‌شود.'
++    else if(action==='v2-peer-package'&&r.peer_package){
++      const url=URL.createObjectURL(new Blob([JSON.stringify(r.peer_package,null,2)],{type:'application/json'}))
++      const a=document.createElement('a');a.href=url;a.download='peer-'+fields.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)
++      notice.value='فایل خصوصی پروب را فقط به سرور ایران منتقل کنید.'
++    }else if(action!=='v2-status')notice.value='عملیات انجام شد.'
++    if(action==='v2-egress')changedEgress.value[fields.id]=fields.egress
++  }catch(e){if(!quiet||!loaded.value)error.value=e instanceof Error?e.message:'دسترسی به سرویس ممکن نیست.'}
++  finally{busy.value=false}
++}
++function save(){
++  if(!valid.value)return
++  if(profiles.value.some(p=>p.id===id.value)&&!editing.value){error.value='شناسه قبلاً ثبت شده؛ از دکمه ویرایش استفاده کنید.';return}
++  if(editing.value&&!window.confirm('جایگزینی لینک‌ها ممکن است این تانل را موقتاً قطع کند. ادامه؟'))return
++  request('v2-save',{id:id.value,name:name.value.trim(),primary:primary.value.trim(),backup:backup.value.trim(),egress:egress.value})
++}
++function edit(p:Profile){id.value=p.id;name.value=p.name;egress.value=p.egress_mode;primary.value='';backup.value='';editing.value=true}
++function cancel(){id.value='';name.value='';primary.value='';backup.value='';egress.value='default';editing.value=false}
++function stop(p:Profile){if(window.confirm('توقف فقط تانل '+p.name+'؟'))request('v2-stop',{id:p.id})}
++function archive(p:Profile){if(window.confirm('آرشیو این تانل متوقف‌شده؟ تنظیمات خصوصی در سرور نگه داشته می‌شود.'))request('v2-archive',{id:p.id})}
++function swap(p:Profile){if(window.confirm('تغییر مسیر اصلی/پشتیبان این تانل و قطع موقت اتصال؟'))request('v2-switch',{id:p.id})}
++let timer:ReturnType<typeof setInterval>|undefined
++onMounted(()=>{request('v2-status');timer=setInterval(()=>request('v2-status',{},true),10000)})
++onUnmounted(()=>{if(timer)clearInterval(timer);primary.value='';backup.value=''})
++</script>
++
++<template>
++  <div class="v2-pane">
++    <div class="v2-metrics">
++      <div><small>تانل‌های ثبت‌شده</small><strong>{{ profiles.length }} / 32</strong></div>
++      <div><small>سرویس فعال</small><strong>{{ running }}</strong></div>
++      <div><small>اتصال تأییدشده</small><strong class="ok">{{ healthy }}</strong></div>
++    </div>
++    <div class="v2-status"><span>آخرین وضعیت: {{ date(updated) }}</span><button :disabled="busy" @click="request('v2-status')">بروزرسانی</button></div>
++    <p v-if="!installed" class="warn">بخش اجرایی V2 و رابط API باید ابتدا روی سرور نصب شوند. سرویس قدیمی تغییری نکرده است.</p>
++    <p v-if="error" class="warn" role="alert">{{ error }}</p><p v-if="notice" class="ok" role="status">{{ notice }}</p>
++    <section class="v2-panel">
++      <h3>{{ editing?'ویرایش تانل':'افزودن تانل مستقل' }}</h3>
++      <form class="v2-form" @submit.prevent="save">
++        <label>شناسه یکتا<input v-model="id" :disabled="editing||busy" dir="ltr" maxlength="32" placeholder="iran-1" required></label>
++        <label>نام نمایشی<input v-model="name" :disabled="busy" maxlength="80" placeholder="پنل ایران ۱" required></label>
++        <label class="wide">لینک اختصاصی Reverse اصلی<textarea v-model="primary" :disabled="busy" dir="ltr" autocomplete="off" spellcheck="false" maxlength="4096" rows="3" placeholder="vless://…" required/></label>
++        <label class="wide">لینک پشتیبان (اختیاری؛ UUID مجزا)<textarea v-model="backup" :disabled="busy" dir="ltr" autocomplete="off" spellcheck="false" maxlength="4096" rows="2" placeholder="vless://…"/></label>
++        <label class="wide">خروجی سایفون<select v-model="egress" :disabled="busy"><option value="default">پیش‌فرض هیدیفای — {{ defaultEgress||'نامشخص' }}</option><option v-if="egress!=='default'&&!choices.includes(egress)" :value="egress">{{ egress }} (ناموجود)</option><option v-for="tag in choices" :key="tag" :value="tag">{{ tag }}</option></select></label>
++        <div class="wide v2-actions"><button class="primary" type="submit" :disabled="busy||!valid||!installed">ذخیره تنظیمات</button><button v-if="editing" type="button" @click="cancel">لغو ویرایش</button></div>
++      </form>
++      <small>WS، XHTTP/2 و XHTTP/3 از روی لینک تعیین می‌شوند. هر مسیر باید UUID اختصاصی و تنظیمات رمزنگاری مطابق ثنایی داشته باشد.</small>
++    </section>
++    <p v-if="loaded&&!profiles.length">هنوز تانلی ثبت نشده است.</p>
++    <section v-for="p in profiles" :key="p.id" class="v2-panel">
++      <div class="v2-heading"><div><h3>{{ p.name }}</h3><span dir="ltr">{{ p.id }} · {{ p.transport }} · {{ p.domain }}:{{ p.port }}</span></div><span class="pill" :class="p.healthy?'ok':p.running?'warn':'muted'">{{ p.healthy?'تأییدشده':p.running?'در حال اجرا؛ منتظر پروب':'متوقف' }}</span></div>
++      <div class="v2-stats">
++        <div><small>تأخیر مسیر واقعی</small><strong dir="ltr">{{ p.rtt_ms===null||p.rtt_ms===undefined?'—':p.rtt_ms+' ms' }}</strong></div>
++        <div><small>دانلود تست</small><strong dir="ltr">{{ p.speed?p.speed.download_mbps+' Mbps':'—' }}</strong></div>
++        <div><small>آپلود تست</small><strong dir="ltr">{{ p.speed?p.speed.upload_mbps+' Mbps':'—' }}</strong></div>
++        <div><small>داده خروجی / ورودی</small><strong dir="ltr">{{ bytes(p.traffic?.uplink) }} / {{ bytes(p.traffic?.downlink) }}</strong></div>
++        <div><small>قطع پروب</small><strong>{{ p.disconnects }}</strong></div>
++        <div><small>مسیر فعال</small><strong>{{ p.active_index===0?'اصلی':'پشتیبان' }}</strong></div>
++      </div>
++      <p class="muted">آخرین پروب: {{ date(p.last_seen) }} · آخرین تست سرعت: {{ date(p.speed?.at) }} · شمارنده‌های Xray از زمان اجرای فرآیند</p>
++      <p v-if="p.error" class="warn">{{ errors[p.error]||p.error }}</p>
++      <label>خروجی فعال: <span dir="ltr">{{ p.egress||'—' }}</span></label>
++      <div class="v2-actions"><select v-model="changedEgress[p.id]" :disabled="busy"><option value="default">پیش‌فرض هیدیفای</option><option v-if="changedEgress[p.id]!=='default'&&!choices.includes(changedEgress[p.id])" :value="changedEgress[p.id]">{{ changedEgress[p.id] }} (ناموجود)</option><option v-for="tag in choices" :key="tag" :value="tag">{{ tag }}</option></select><button :disabled="busy||changedEgress[p.id]===p.egress_mode" @click="request('v2-egress',{id:p.id,egress:changedEgress[p.id]})">تغییر خروجی</button></div>
++      <div class="v2-actions">
++        <button class="primary" :disabled="busy||p.desired" @click="request('v2-start',{id:p.id})">راه‌اندازی</button>
++        <button :disabled="busy||!p.desired" @click="stop(p)">توقف</button>
++        <button :disabled="busy||!p.healthy" @click="request('v2-speed',{id:p.id})">تست سرعت</button>
++        <button :disabled="busy||!p.backup||!p.desired" @click="swap(p)">تغییر مسیر</button>
++        <button :disabled="busy" @click="request('v2-peer-package',{id:p.id})">دریافت فایل پروب</button>
++        <button :disabled="busy" @click="edit(p)">ویرایش</button>
++        <button :disabled="busy||p.desired||p.running" @click="archive(p)">آرشیو</button>
++      </div>
++    </section>
++  </div>
++</template>
++<style scoped>
++.v2-pane{display:grid;gap:1rem}.v2-metrics,.v2-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:.75rem}.v2-metrics>div,.v2-stats>div{border:1px solid var(--p-content-border-color);border-radius:10px;padding:.9rem;display:grid;gap:.45rem}.v2-metrics strong{font-size:1.55rem}.v2-stats strong{font-size:1rem}.v2-panel{border:1px solid var(--p-content-border-color);background:var(--p-content-background);border-radius:12px;padding:1rem;display:grid;gap:.85rem}.v2-panel h3{margin:0}.v2-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:.75rem}.v2-form label{display:grid;gap:.4rem}.wide{grid-column:1/-1}.v2-actions,.v2-heading,.v2-status{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}.v2-heading,.v2-status{justify-content:space-between}.v2-actions select{max-width:100%;width:auto;flex:1}.v2-pane button,.v2-pane input,.v2-pane select,.v2-pane textarea{border:1px solid var(--p-content-border-color);border-radius:8px;padding:.65rem;background:var(--p-content-background);color:inherit}.v2-pane input,.v2-pane textarea,.v2-pane select{min-width:0;width:100%}.v2-pane button{cursor:pointer}.v2-pane button:disabled{opacity:.45;cursor:not-allowed}.v2-pane button.primary{background:#247e5b;color:#fff;border-color:#247e5b}.v2-pane small,.muted,.v2-heading span{color:var(--p-text-muted-color)}.ok{color:#23875e!important}.warn{color:#b45309!important}.pill{padding:.35rem .65rem;background:var(--p-content-hover-background);border-radius:1rem}.v2-pane p{margin:0}
++</style>

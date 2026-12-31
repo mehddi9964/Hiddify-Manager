@@ -288,11 +288,23 @@ def main():
     os.umask(0o077)
     try:
         if len(sys.argv)!=1 or os.geteuid()!=0:raise ValueError("Invalid invocation")
-        data=sys.stdin.buffer.read(8193)
+        data=sys.stdin.buffer.read(16385)
+        if len(data)>16384:raise ValueError("Request too large")
+        request=json.loads(data)
+        if isinstance(request,dict) and isinstance(request.get("action"),str) and request["action"].startswith("v2-"):
+            adapter=Path("/usr/local/libexec/iranpro-tunnel-v2/panel_api.py")
+            if not adapter.is_file():
+                print(json.dumps({"ok":False,"installed":False,"error":"Install the optional V2 components as root first"}));return
+            # Fixed root-installed implementation with its own separate lock.
+            child=subprocess.run(["/usr/bin/python3","-Es",str(adapter)],
+                                 input=json.dumps(request),text=True,capture_output=True,env=ENV,timeout=150)
+            if child.returncode:raise RuntimeError("V2 operation failed")
+            result=json.loads(child.stdout)
+            print(json.dumps(result));return
         if len(data)>8192:raise ValueError("Request too large")
         with open(BASE/"control.lock","a") as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
-            result=handle(json.loads(data))
+            result=handle(request)
         print(json.dumps({"ok":True,**result}))
     except ValueError as e:
         # Never echo credential-bearing input or parser text.
@@ -303,3 +315,4 @@ def main():
     except Exception:
         print(json.dumps({"ok":False,"error":"Reverse service operation failed; check its local journal"}))
 if __name__=="__main__":main()
+

@@ -3,6 +3,7 @@
 All persistent state is root-only; systemd services are isolated, unprivileged.
 Egress follows Hiddify's generated default or an explicitly named Psiphon.
 """
+from concurrent.futures import ThreadPoolExecutor
 import argparse, copy, fcntl, getpass, json, os, re, secrets, socket, subprocess, tempfile, time
 from pathlib import Path
 from config import TAG
@@ -196,7 +197,16 @@ def report(p,now=None):
     s=settings(p['candidates'][p['active_index']])['settings']
     return {'id':i,'name':p['name'],'desired':p['desired'],'running':running,'healthy':bool(verified),'health_state':'verified' if verified else 'stale' if last else 'unverified','last_seen':last,'rtt_ms':h.get('rtt_ms') if verified else None,'speed':h.get('speed'),'disconnects':h.get('disconnects',0),'transport':transport(p['candidates'][p['active_index']]),'domain':s['address'],'port':s['port'],'egress_mode':p['egress'],'egress':r.get('egress'),'error':r.get('error'),'backup':len(p['candidates'])>1,'active_index':p['active_index'],'traffic':counters(p) if running else {}}
 
-def status_all():return {'ok':True,'profiles':[report(p) for p in manifests()]}
+def status_all():
+    rows=manifests()
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        profiles=list(pool.map(report,rows))
+    try:
+        xray,core=read(GENERATED/'xray.json'),read(GENERATED/'hiddify-core.json')
+        choices=sorted(endpoints(xray,core));default=core.get('route',{}).get('final')
+    except (OSError,ValueError,TypeError,KeyError):
+        choices=[];default=None
+    return {'ok':True,'profiles':profiles,'available_egress':choices,'default_egress':default,'updated_at':time.time()}
 
 def reconcile_one(p,now=None):
     now=time.time() if now is None else now;i=p['id'];d=path(i);state=runtime(i)
@@ -228,16 +238,23 @@ def reconcile():
         try:reconcile_one(p)
         except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
             s=runtime(p['id']);s['error']='reconcile-failed';write(path(p['id'])/'runtime.json',s)
-    write(STATUS,status_all())
+    result=status_all();write(STATUS,result);return result
 
 def execute(action,i='',name='',primary='',backup='',egress='default'):
     if action=='list':return status_all()
-    if action=='reconcile':reconcile();return status_all()
+    if action=='reconcile':return reconcile()
     if action=='save':
         p=create_profile(i,name,primary,backup,egress,manifests());deploy(p,verify=True);return status_all()
     p=profile(i)
     if action=='start':p['desired']=True;deploy(p,verify=True)
     elif action=='stop':p['desired']=False;write(path(i)/'profile.json',p);system('stop',i);system('stop',i,'health')
+    elif action=='archive':
+        if p['desired'] or active(i) or active(i,'health'):raise ValueError('Stop the tunnel before archiving')
+        archive=ROOT/'archive';archive.mkdir(mode=0o700,exist_ok=True)
+        os.rename(path(i),archive/(i+'-'+str(time.time_ns())))
+    elif action=='egress':
+        if not isinstance(egress,str) or not SELECT.fullmatch(egress):raise ValueError('Invalid selected outbound tag')
+        p['egress']=egress;deploy(p,verify=True)
     elif action=='switch':
         if len(p['candidates'])<2:raise ValueError('No configured backup')
         p['active_index']=(p['active_index']+1)%len(p['candidates']);deploy(p,verify=True)
@@ -253,18 +270,22 @@ def execute(action,i='',name='',primary='',backup='',egress='default'):
 def locked(action,**kwargs):
     ROOT.mkdir(mode=0o700,exist_ok=True);BASE.mkdir(mode=0o700,exist_ok=True)
     with open(ROOT/'control.lock','a') as f:
-        fcntl.flock(f,fcntl.LOCK_EX);return execute(action,**kwargs)
+        fcntl.flock(f,fcntl.LOCK_EX)
+        result=execute(action,**kwargs)
+        if isinstance(result,dict) and 'profiles' in result:write(STATUS,result)
+        return result
 
 def main():
     os.umask(0o077)
-    p=argparse.ArgumentParser();p.add_argument('action',choices=('list','save','start','stop','switch','speed','peer-package','reconcile'));p.add_argument('id',nargs='?');p.add_argument('--name');p.add_argument('--egress',default='default');p.add_argument('--backup',action='store_true');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('action',choices=('list','save','start','stop','switch','speed','egress','archive','peer-package','reconcile'));p.add_argument('id',nargs='?');p.add_argument('--name');p.add_argument('--egress',default='default');p.add_argument('--backup',action='store_true');a=p.parse_args()
     if os.geteuid()!=0:p.exit(1,'Run as root\n')
     try:
         kw={'i':a.id or ''}
+        if a.action=='egress':kw['egress']=a.egress
         if a.action=='save':kw.update(name=a.name or a.id,primary=getpass.getpass('Dedicated VLESS link: '),backup=getpass.getpass('Dedicated backup VLESS link: ') if a.backup else '',egress=a.egress)
         print(json.dumps(locked(a.action,**kw),indent=2))
     except (OSError,KeyError,ValueError,RuntimeError,subprocess.SubprocessError) as e:
-        msg=str(e) if type(e) is ValueError and str(e).startswith(('Invalid','Paste','Use','Set','No','Selected','Maximum','Reverse','Xray','Wait','Speed','Unknown','VLESS')) else 'Tunnel operation failed; no secrets printed'
+        msg=str(e) if type(e) is ValueError and str(e).startswith(('Invalid','Paste','Use','Set','No','Selected','Maximum','Reverse','Xray','Wait','Speed','Unknown','VLESS','Stop')) else 'Tunnel operation failed; no secrets printed'
         p.exit(1,msg+'\n')
 
 if __name__=='__main__':main()

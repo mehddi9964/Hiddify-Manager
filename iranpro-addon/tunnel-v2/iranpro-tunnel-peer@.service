@@ -16,7 +16,8 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-MemoryMax=64M
+MemoryMax=256M
+LimitNOFILE=8192
 TasksMax=16
 UMask=0077
 
