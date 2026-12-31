@@ -75,10 +75,14 @@ class TestLink(unittest.TestCase):
             with patch.object(control,"candidate_active",return_value=False),patch.object(control,"BASE",base),patch.object(control,"FILE",file),patch.object(control,"active",return_value="active"),patch.object(control,"system"),patch.object(control,"blocked",return_value=[]),patch.object(control,"validate"),patch.object(control,"stable_start",side_effect=[RuntimeError("new failed"),None]):
                 with self.assertRaises(RuntimeError):control.handle({"action":"save","link":self.base+"&type=ws"})
                 self.assertEqual(file.read_text(),"OLD")
-            with patch.object(control,"candidate_active",return_value=False),patch.object(control,"BASE",base),patch.object(control,"FILE",file),patch.object(control,"active",return_value="active"),patch.object(control,"system"),patch.object(control,"blocked",return_value=[]),patch.object(control,"validate"),patch.object(control,"stable_start"):
+            with patch.object(control,"candidate_active",return_value=False),patch.object(control,"BASE",base),patch.object(control,"FILE",file),patch.object(control,"active",return_value="active"),patch.object(control,"system"),patch.object(control,"blocked",return_value=[]),patch.object(control,"validate"),patch.object(control,"stable_start"),patch.object(control,"check_handshake"),patch.object(control.time,"sleep"):
                 res=control.handle({"action":"save","link":self.base+"&type=ws"})
                 self.assertEqual(json.loads(file.read_text()),cfg)
                 self.assertTrue(res["configured"])
                 self.assertNotIn(self.uid,json.dumps(res))
                 self.assertFalse(res["peer_verified"])
+            old=file.read_bytes()
+            with patch.object(control,"candidate_active",return_value=False),patch.object(control,"BASE",base),patch.object(control,"FILE",file),patch.object(control,"active",return_value="active"),patch.object(control,"system"),patch.object(control,"blocked",return_value=[]),patch.object(control,"validate"),patch.object(control,"stable_start"),patch.object(control,"check_handshake",side_effect=ValueError("VLESS encryption handshake failed")),patch.object(control.time,"sleep"):
+                with self.assertRaises(ValueError):control.handle({"action":"save","link":self.base+"&type=ws"})
+                self.assertEqual(file.read_bytes(),old)
 if __name__=="__main__":unittest.main()

@@ -20,6 +20,7 @@ BASE=Path("/etc/iranpro-reverse")
 MON=Path("/etc/iranpro-reverse-monitor")
 MON_UNIT="iranpro-reverse-monitor.service"
 FILE=BASE/"xray.json"
+SELECTION=BASE/"egress.json"
 XRAY="/opt/hiddify-manager/services/xray/bin/xray"
 UNIT="iranpro-reverse.service"
 SYSTEMCTL="/usr/bin/systemctl"
@@ -27,6 +28,21 @@ ENV={"PATH":"/usr/bin:/bin","XRAY_LOCATION_ASSET":str(Path(XRAY).parent)}
 def system(*args,check=True):
     return subprocess.run([SYSTEMCTL,*args,UNIT],env=ENV,timeout=12,check=check,
                           stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+def apply_saved(c):
+    # The optional root-installed egress helper is not a prerequisite for the
+    # original reverse installation; a configured Psiphon selection must never
+    # silently fall back to direct if its module has been removed.
+    if not SELECTION.is_file():return c
+    try:from psiphon_egress import apply_saved as apply_psiphon
+    except ModuleNotFoundError:raise ValueError("Install the root Psiphon egress helper before saving") from None
+    return apply_psiphon(c)
+def check_handshake():
+    invocation=system("show","-p","InvocationID","--value").stdout.strip()
+    if not invocation or invocation=="0"*32:return
+    p=subprocess.run(["/usr/bin/journalctl","-u",UNIT,"_SYSTEMD_INVOCATION_ID="+invocation,"--no-pager","-o","cat"],
+                     env=ENV,timeout=5,capture_output=True,text=True)
+    if "ML-KEM-768 handshake failed" in p.stdout:
+        raise ValueError("VLESS encryption handshake failed; check the current portal link")
 def active():
     return system("is-active",check=False).stdout.strip() or "unknown"
 def monitor_call(command):
@@ -167,7 +183,7 @@ def flow_test(c):
 
 def test_link(raw=None):
     local=blocked()
-    if raw is not None:c=parse_link(raw,local)
+    if raw is not None:c=apply_saved(parse_link(raw,local))
     elif FILE.is_file():c=json.loads(FILE.read_text())
     else:raise ValueError("Import a link first")
     validate(c)
@@ -194,6 +210,8 @@ def summary():
             c=json.loads(FILE.read_text());o=c["outbounds"][2]
             s=o["settings"];stream=o["streamSettings"]
             result.update(configured=True,domain=s["address"],port=s["port"],transport=stream["network"])
+            if SELECTION.is_file():
+                result["egress"]={"type":"psiphon","tag":json.loads(SELECTION.read_text())["tag"]}
             if any(o.get("tag")=="reverse-health" for o in c["outbounds"]):
                 result["monitor"]=monitor_call(b"G")
                 result["peer_verified"]=result["state"]=="active" and bool(result["monitor"].get("connected"))
@@ -211,7 +229,9 @@ def blocked():
 def validate(c):
     with tempfile.NamedTemporaryFile(dir=BASE,suffix=".json") as t:
         t.write(json.dumps(c).encode());t.flush()
-        p=subprocess.run([XRAY,"run","-test","-c",t.name],env=ENV,timeout=15,
+        pid=system("show","-p","MainPID","--value").stdout.strip()
+        binary=f"/proc/{pid}/exe" if pid.isdigit() and int(pid)>0 and Path(f"/proc/{pid}/exe").exists() else XRAY
+        p=subprocess.run([binary,"run","-test","-c",t.name],env=ENV,timeout=15,
                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         if p.returncode:raise ValueError("Xray rejected the imported configuration")
 def stable_start():
@@ -243,7 +263,7 @@ def handle(req):
         stable_start();return summary()
     if a!="save":raise ValueError("Unknown action")
     if candidate_active():raise ValueError("Wait for candidate test to finish before saving")
-    c=stats_config(parse_link(req.get("link"),blocked()))
+    c=stats_config(apply_saved(parse_link(req.get("link"),blocked())))
     validate(c)
     old=FILE.read_bytes() if FILE.is_file() else None
     prior=active()
@@ -254,6 +274,8 @@ def handle(req):
     try:
         atomic(json.dumps(c,indent=2).encode()+b"\n")
         stable_start()
+        time.sleep(5)
+        check_handshake()
     except Exception:
         system("disable","--now",check=False)
         if old is not None:atomic(old)
@@ -275,7 +297,7 @@ def main():
     except ValueError as e:
         # Never echo credential-bearing input or parser text.
         msg=str(e)
-        if not msg.startswith(("Paste","Malformed","Only","VLESS","Insecure","Use","This","Unsupported","Unknown","Invalid","Request","Xray","Import","Choose","Wait","Enable")):
+        if not msg.startswith(("Paste","Malformed","Only","VLESS","Insecure","Use","This","Unsupported","Unknown","Invalid","Request","Xray","Import","Choose","Wait","Enable","Install")):
             msg="Invalid VLESS link or request"
         print(json.dumps({"ok":False,"error":msg}))
     except Exception:
