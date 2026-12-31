@@ -184,3 +184,14 @@ The V2 tab supports create/edit/start/stop, egress pinning, switch, speed
 test, private probe download and archival of stopped profiles. Archival
 keeps the original private configuration under the root-only archive.
 Enable the reconcile timer for periodic status.
+
+## Reverse Auto pairing (candidate)
+In the Hiddify V2 panel, issue a one-time dedicated Reverse API pairing for a
+public Iran hostname, different high WS/TLS ports and the desired existing
+Psiphon tag. The dedicated HTTPS endpoint is separate from the existing
+owner-only/same-origin admin API. It accepts only scoped info, register, status,
+speed and stop operations for the pairing's own lanes; status describes no keys.
+Use the matching 3x-ui Reverse Auto candidate. One-time credentials are shown to
+the owner on issuance only; revoke the pairing if leaked. Do not use a broad
+admin API key or turn off existing origin/auth protections. No production
+deployment or inter-server benchmark is implied by CI.

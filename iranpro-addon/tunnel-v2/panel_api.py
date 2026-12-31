@@ -14,6 +14,10 @@ FIELDS={
 LIMIT=16384
 
 def handle(req):
+    if isinstance(req,dict) and isinstance(req.get('action'),str) and req['action'].startswith('v2-pair-'):
+        import pair_api
+        if any(not isinstance(v,str) for v in req.values()):raise ValueError('Invalid pairing fields')
+        return pair_api.handle(req)
     if not isinstance(req,dict) or not isinstance(req.get('action'),str) or req['action'] not in FIELDS:raise ValueError('Invalid request')
     action=req['action']
     if set(req)-FIELDS[action] or any(not isinstance(v,str) for v in req.values()):raise ValueError('Invalid request fields')
@@ -45,7 +49,7 @@ def main():
     except ValueError as exc:
         # Never echo credential-bearing parser or OS error text.
         msg=str(exc)
-        safe=('Invalid request','Invalid tunnel ID','Invalid display name','Invalid selected outbound tag','Invalid VLESS link length','Maximum profile count reached','Use distinct dedicated UUIDs','Use a new dedicated UUID','Reverse identity is already assigned','Selected Hiddify outbound is not','Xray rejected the candidate','VLESS encryption key mismatch','No configured backup','Wait for a verified Iran health probe','Speed test is rate limited','Stop the tunnel before archiving')
+        safe=('Invalid request','Invalid tunnel ID','Invalid display name','Invalid selected outbound tag','Invalid VLESS link length','Maximum profile count reached','Use distinct dedicated UUIDs','Use a new dedicated UUID','Reverse identity is already assigned','Selected Hiddify outbound is not','Xray rejected the candidate','VLESS encryption key mismatch','No configured backup','Wait for a verified Iran health probe','Speed test is rate limited','Stop the tunnel before archiving','Invalid pairing','Use a public Iran','Pairing ports','Use different WS','Pairing capacity','Pairing lane','Pairing ports','Link does not match')
         print(json.dumps({'ok':False,'error':msg if msg.startswith(safe) else 'Invalid VLESS link or request'}))
     except Exception:
         print(json.dumps({'ok':False,'error':'Tunnel operation failed; check the local journal'}))

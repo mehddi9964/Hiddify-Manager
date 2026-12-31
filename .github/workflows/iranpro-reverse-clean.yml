@@ -1,7 +1,7 @@
 name: IranPro Reverse V2 UI and native tests
 on:
   push:
-    branches: [iranpro-tunnel-v2]
+    branches: [iranpro-tunnel-v2, iranpro-reverse-auto-candidate]
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,11 +27,19 @@ jobs:
           npm run build:vite
       - uses: actions/upload-artifact@v7
         with:
-          name: hiddify-admin-reverse-v2
+          name: hiddify-admin-reverse-auto
           path: services/panel/src/hiddifypanel/static/admin-v2/
           if-no-files-found: error
   native-reverse:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -63,10 +71,12 @@ jobs:
           cp "$RUNNER_TEMP/reverse-core/"*.dat candidate/
           cp -a iranpro-addon/reverse candidate/
           cp -a iranpro-addon/tunnel-v2 candidate/
+          find candidate -type d -name __pycache__ -prune -exec rm -rf {} +
+          printf '%s\n' "$GITHUB_SHA" > candidate/COMMIT
           sha256sum candidate/xray candidate/*.dat > candidate/SHA256SUMS
       - uses: actions/upload-artifact@v7
         with:
-          name: hiddify-reverse-v2-core-amd64
+          name: hiddify-reverse-auto-core-${{ matrix.arch }}
           path: candidate/
           if-no-files-found: error
 

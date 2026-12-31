@@ -22,7 +22,7 @@ if [[ $MODE = foreign ]]; then
   for f in geoip.dat geosite.dat; do
     [[ ! -f "$ASSETS/$f" ]] || install -m 644 "$ASSETS/$f" "$LIB/$f"
   done
-  install -m 644 "$HERE"/{config,link,psiphon_egress,manager,panel_api}.py "$LIB/"
+  install -m 644 "$HERE"/{config,link,psiphon_egress,manager,panel_api,pair_api}.py "$LIB/"
   install -d -m 700 /etc/iranpro-tunnel-v2 /etc/iranpro-tunnel-v2/profiles
   install -m 644 "$HERE"/iranpro-tunnel-v2@.service "$HERE"/iranpro-tunnel-health@.service "$HERE"/iranpro-tunnel-v2-reconcile.{service,timer} /etc/systemd/system/
   systemctl daemon-reload

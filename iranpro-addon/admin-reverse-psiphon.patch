@@ -379,10 +379,10 @@ index 2fd7219..6a7c68d 100644
      app.register_blueprint(admin_bp, name=f"child_{admin_bp.name}", url_prefix="/<proxy_path>/<int:child_id>/admin/")
 diff --git a/hiddifypanel/panel/admin/iranpro_view.py b/hiddifypanel/panel/admin/iranpro_view.py
 new file mode 100644
-index 0000000..946c617
+index 0000000..d63c2ce
 --- /dev/null
 +++ b/hiddifypanel/panel/admin/iranpro_view.py
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,95 @@
 +"""Owner-only ordinary reverse tunnel management."""
 +from flask import abort, jsonify, request
 +from hiddifypanel import g, hutils
@@ -432,11 +432,32 @@ index 0000000..946c617
 +            if request.content_length is None or request.content_length > 16384:
 +                abort(413)
 +            body=request.get_json(silent=True)
-+            if not isinstance(body,dict) or body.get("action") not in ("v2-save","v2-start","v2-stop","v2-egress","v2-switch","v2-speed","v2-peer-package","v2-archive"):
++            if not isinstance(body,dict) or body.get("action") not in ("v2-save","v2-start","v2-stop","v2-egress","v2-switch","v2-speed","v2-peer-package","v2-archive","v2-pair-issue","v2-pair-list","v2-pair-revoke"):
 +                abort(400)
 +        else:
 +            body={"action":"v2-status"}
 +        result=tunnel_control(body)
++        response=jsonify(result)
++        response.headers["Cache-Control"]="no-store"
++        return response, (200 if result.get("ok") else 400)
++
++    @admin_bp.route("/iranpro-tunnel-pair/", methods=["POST"])
++    def iranpro_tunnel_pair():
++        # Dedicated scoped token, not a master API key or cookie. The only
++        # remote operation is authorized by the root pairing adapter itself.
++        if hutils.node.is_child() or (g.get("child") and getattr(g.child,"id",0)!=0):
++            abort(403)
++        if not request.is_json or request.content_length is None or request.content_length>8192:
++            abort(400)
++        if request.headers.get("Origin") or request.headers.get("Sec-Fetch-Site"):
++            abort(403)
++        body=request.get_json(silent=True)
++        if not isinstance(body,dict) or set(body)-{"pair_id","op","mode","link"} or any(not isinstance(v,str) for v in body.values()):
++            abort(400)
++        token=request.headers.get("X-IranPro-Pair", "")
++        if len(token)!=64:
++            abort(403)
++        result=tunnel_control({"action":"v2-pair-remote","token":token,**body})
 +        response=jsonify(result)
 +        response.headers["Cache-Control"]="no-store"
 +        return response, (200 if result.get("ok") else 400)
@@ -643,14 +664,21 @@ index 0000000..ef58e40
 +        return {"status":"unreachable", "latency_ms":None, "country":None, "ip":None, "speed_mbps":None}
 diff --git a/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelV2View.vue b/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelV2View.vue
 new file mode 100644
-index 0000000..35e7bb9
+index 0000000..465566e
 --- /dev/null
 +++ b/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelV2View.vue
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,158 @@
 +<script setup lang="ts">
 +import { computed, onMounted, onUnmounted, ref } from 'vue'
 +type Profile={id:string;name:string;desired:boolean;running:boolean;healthy:boolean;health_state:string;last_seen?:number;rtt_ms?:number;speed?:{upload_mbps:number;download_mbps:number;at:number};disconnects:number;transport:string;domain:string;port:number;egress_mode:string;egress?:string;error?:string;backup:boolean;active_index:number;traffic:Record<string,number>}
-+type Response={ok:boolean;installed?:boolean;error?:string;profiles?:Profile[];available_egress?:string[];default_egress?:string;updated_at?:number;peer_package?:Record<string,unknown>}
++type Response={ok:boolean;installed?:boolean;error?:string;profiles?:Profile[];available_egress?:string[];default_egress?:string;updated_at?:number;peer_package?:Record<string,unknown>;pair_id?:string;token?:string;pairs?:Pair[]}
++type Pair={id:string;host:string;ws_port:number;tls_port:number;egress:string;revoked:boolean}
++const pairHost=ref('')
++const wsPort=ref('8080')
++const tlsPort=ref('8443')
++const pairEgress=ref('default')
++const pairLink=ref('')
++const pairs=ref<Pair[]>([])
 +const profiles=ref<Profile[]>([])
 +const choices=ref<string[]>([])
 +const defaultEgress=ref<string>()
@@ -696,6 +724,11 @@ index 0000000..35e7bb9
 +    installed.value=r.installed!==false
 +    if(!r.ok)throw Error(r.error||'عملیات ناموفق')
 +    apply(r);loaded.value=true
++    if(r.pairs)pairs.value=r.pairs
++    if(action==='v2-pair-issue'&&r.token&&r.pair_id){
++      pairLink.value=window.location.origin+'/'+match[1]+'/admin/iranpro-tunnel-pair/#'+r.pair_id+'.'+r.token
++      notice.value='لینک اتصال اختصاصی آماده است. یک بار کپی کن و در ثنایی وارد کن.'
++    }
 +    if(action==='v2-save'){
 +      primary.value='';backup.value='';id.value='';name.value='';editing.value=false;egress.value='default'
 +      notice.value='تنظیمات ذخیره شد؛ برای تانل جدید دکمه راه‌اندازی را بزنید.'
@@ -704,11 +737,13 @@ index 0000000..35e7bb9
 +      const url=URL.createObjectURL(new Blob([JSON.stringify(r.peer_package,null,2)],{type:'application/json'}))
 +      const a=document.createElement('a');a.href=url;a.download='peer-'+fields.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)
 +      notice.value='فایل خصوصی پروب را فقط به سرور ایران منتقل کنید.'
-+    }else if(action!=='v2-status')notice.value='عملیات انجام شد.'
++    }else if(action!=='v2-status'&&action!=='v2-pair-issue')notice.value='عملیات انجام شد.'
 +    if(action==='v2-egress')changedEgress.value[fields.id]=fields.egress
 +  }catch(e){if(!quiet||!loaded.value)error.value=e instanceof Error?e.message:'دسترسی به سرویس ممکن نیست.'}
 +  finally{busy.value=false}
 +}
++function copyPair(){navigator.clipboard.writeText(pairLink.value).catch(()=>{error.value='لینک را دستی کپی کنید.'})}
++function revoke(p:Pair){if(window.confirm('دسترسی این پنل لغو و تانل‌های آن متوقف شوند؟'))request('v2-pair-revoke',{pair_id:p.id}).then(()=>request('v2-pair-list'))}
 +function save(){
 +  if(!valid.value)return
 +  if(profiles.value.some(p=>p.id===id.value)&&!editing.value){error.value='شناسه قبلاً ثبت شده؛ از دکمه ویرایش استفاده کنید.';return}
@@ -722,7 +757,7 @@ index 0000000..35e7bb9
 +function swap(p:Profile){if(window.confirm('تغییر مسیر اصلی/پشتیبان این تانل و قطع موقت اتصال؟'))request('v2-switch',{id:p.id})}
 +let timer:ReturnType<typeof setInterval>|undefined
 +onMounted(()=>{request('v2-status');timer=setInterval(()=>request('v2-status',{},true),10000)})
-+onUnmounted(()=>{if(timer)clearInterval(timer);primary.value='';backup.value=''})
++onUnmounted(()=>{if(timer)clearInterval(timer);primary.value='';backup.value='';pairLink.value=''})
 +</script>
 +
 +<template>
@@ -735,6 +770,20 @@ index 0000000..35e7bb9
 +    <div class="v2-status"><span>آخرین وضعیت: {{ date(updated) }}</span><button :disabled="busy" @click="request('v2-status')">بروزرسانی</button></div>
 +    <p v-if="!installed" class="warn">بخش اجرایی V2 و رابط API باید ابتدا روی سرور نصب شوند. سرویس قدیمی تغییری نکرده است.</p>
 +    <p v-if="error" class="warn" role="alert">{{ error }}</p><p v-if="notice" class="ok" role="status">{{ notice }}</p>
++    <section class="v2-panel">
++      <h3>اتصال خودکار ثنایی</h3>
++      <form class="v2-form" @submit.prevent="request('v2-pair-issue',{host:pairHost.trim(),ws_port:String(wsPort),tls_port:String(tlsPort),egress:pairEgress})">
++        <label>دامنه عمومی تانل ایران<input v-model="pairHost" dir="ltr" placeholder="ir.example.com" required></label>
++        <label>پورت WS<input v-model="wsPort" type="number" min="1024" max="65535" required></label>
++        <label>پورت TLS (TCP و UDP)<input v-model="tlsPort" type="number" min="1024" max="65535" required></label>
++        <label>خروجی سایفون<select v-model="pairEgress"><option value="default">پیش‌فرض فعلی (ثابت می‌شود)</option><option v-for="tag in choices" :key="tag" :value="tag">{{tag}}</option></select></label>
++        <button type="submit" class="primary" :disabled="busy||!installed">ساخت لینک API اختصاصی</button>
++      </form>
++      <small>پورت‌های جداگانه و قابل دسترسی انتخاب کنید؛ H3 به UDP مستقیم و TLS معتبر نیاز دارد. مسیر کاربران موجود تغییر نمی‌کند.</small>
++      <div v-if="pairLink" class="v2-form"><label class="wide">لینک محرمانه اتصال<textarea :value="pairLink" readonly dir="ltr" rows="3" spellcheck="false"/></label><button @click="copyPair">کپی لینک</button><button @click="pairLink=''">پنهان کردن</button></div>
++      <div class="v2-actions"><button :disabled="busy" @click="request('v2-pair-list')">مدیریت اتصال‌های API</button></div>
++      <div v-for="pair in pairs" :key="pair.id" class="v2-actions"><span>{{pair.host}} · {{pair.id}} · {{pair.revoked?'لغوشده':'فعال'}}</span><button :disabled="busy||pair.revoked" @click="revoke(pair)">لغو دسترسی و توقف مسیرهای آن</button></div>
++    </section>
 +    <section class="v2-panel">
 +      <h3>{{ editing?'ویرایش تانل':'افزودن تانل مستقل' }}</h3>
 +      <form class="v2-form" @submit.prevent="save">
