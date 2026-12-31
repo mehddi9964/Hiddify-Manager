@@ -1,0 +1,81 @@
+{
+  "scope": "isolated loopback, no Cloudflare, no Psiphon, no injected packet loss",
+  "core_version": "Xray 26.12.22 (Xray, Penetrates Everything.) Custom (go1.27.5 linux/amd64)",
+  "results": [
+    {
+      "method": "WS",
+      "verified_transport": "http/1.1",
+      "rtt_median_ms": 1.377,
+      "rtt_p95_ms": 4.055,
+      "upload_mbps_median": 1057.98,
+      "download_mbps_median": 813.25,
+      "upload_trials_mbps": [
+        770.92,
+        1184.99,
+        1057.98
+      ],
+      "download_trials_mbps": [
+        950.66,
+        770.87,
+        813.25
+      ],
+      "connection_start_ms": 2177.9,
+      "reconnect_ms": 2161.3,
+      "concurrent_success": 32,
+      "concurrent_total": 32,
+      "latency_probes": 40,
+      "bytes_per_direction_per_round": 8388608,
+      "rounds": 3
+    },
+    {
+      "method": "XHTTP/2",
+      "verified_transport": "h2",
+      "rtt_median_ms": 30.517,
+      "rtt_p95_ms": 35.311,
+      "upload_mbps_median": 378.96,
+      "download_mbps_median": 215.11,
+      "upload_trials_mbps": [
+        390.49,
+        378.96,
+        336.82
+      ],
+      "download_trials_mbps": [
+        213.53,
+        218.85,
+        215.11
+      ],
+      "connection_start_ms": 2325.8,
+      "reconnect_ms": 2312.6,
+      "concurrent_success": 32,
+      "concurrent_total": 32,
+      "latency_probes": 40,
+      "bytes_per_direction_per_round": 8388608,
+      "rounds": 3
+    },
+    {
+      "method": "XHTTP/3",
+      "verified_transport": "h3",
+      "rtt_median_ms": 30.798,
+      "rtt_p95_ms": 62.587,
+      "upload_mbps_median": 206.55,
+      "download_mbps_median": 162.77,
+      "upload_trials_mbps": [
+        196.51,
+        240.57,
+        206.55
+      ],
+      "download_trials_mbps": [
+        152.57,
+        162.77,
+        206.2
+      ],
+      "connection_start_ms": 2166.7,
+      "reconnect_ms": 2178.7,
+      "concurrent_success": 32,
+      "concurrent_total": 32,
+      "latency_probes": 40,
+      "bytes_per_direction_per_round": 8388608,
+      "rounds": 3
+    }
+  ]
+}

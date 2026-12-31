@@ -1,0 +1,25 @@
+[Unit]
+Description=IranPro authenticated reverse health %i
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=iranpro-tunnel-health-%i
+StateDirectoryMode=0700
+RuntimeDirectory=iranpro-tunnel-health-%i
+RuntimeDirectoryMode=0700
+LoadCredential=peer.json:/etc/iranpro-tunnel-v2/profiles/%i/peer.json
+LoadCredential=relay.crt:/etc/iranpro-tunnel-v2/profiles/%i/relay.crt
+LoadCredential=relay.key:/etc/iranpro-tunnel-v2/profiles/%i/relay.key
+ExecStart=/usr/bin/python3 -Es /usr/local/libexec/iranpro-tunnel-v2/health_v2.py server %d --state %S/iranpro-tunnel-health-%i --runtime %t/iranpro-tunnel-health-%i
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=64M
+TasksMax=16
+UMask=0077

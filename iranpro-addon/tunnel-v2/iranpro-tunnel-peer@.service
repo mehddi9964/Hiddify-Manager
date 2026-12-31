@@ -1,0 +1,24 @@
+[Unit]
+Description=IranPro reverse health peer %i
+After=network-online.target x-ui.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=peer.json:/etc/iranpro-tunnel-peer/%i/peer.json
+EnvironmentFile=/etc/iranpro-tunnel-peer/%i/socks.conf
+ExecStart=/usr/bin/python3 -Es /usr/local/libexec/iranpro-tunnel-v2/health_v2.py peer %d --socks-port ${SOCKS_PORT}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=64M
+TasksMax=16
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

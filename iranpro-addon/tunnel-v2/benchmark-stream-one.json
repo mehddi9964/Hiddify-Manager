@@ -1,0 +1,84 @@
+{
+  "scope": "isolated loopback, no Cloudflare, no Psiphon, no injected packet loss",
+  "core_version": "Xray 26.12.22 (Xray, Penetrates Everything.) Custom (go1.27.5 linux/amd64)",
+  "results": [
+    {
+      "method": "WS",
+      "verified_transport": "http/1.1",
+      "xhttp_mode": null,
+      "rtt_median_ms": 0.937,
+      "rtt_p95_ms": 3.444,
+      "upload_mbps_median": 463.96,
+      "download_mbps_median": 522.75,
+      "upload_trials_mbps": [
+        463.96,
+        500.21,
+        306.32
+      ],
+      "download_trials_mbps": [
+        522.75,
+        498.95,
+        1101.16
+      ],
+      "connection_start_ms": 2302.4,
+      "reconnect_ms": 2180.7,
+      "concurrent_success": 32,
+      "concurrent_total": 32,
+      "latency_probes": 40,
+      "bytes_per_direction_per_round": 8388608,
+      "rounds": 3
+    },
+    {
+      "method": "XHTTP/2",
+      "verified_transport": "h2",
+      "xhttp_mode": "stream-one",
+      "rtt_median_ms": 1.014,
+      "rtt_p95_ms": 4.384,
+      "upload_mbps_median": 487.39,
+      "download_mbps_median": 558.99,
+      "upload_trials_mbps": [
+        487.39,
+        393.25,
+        510.1
+      ],
+      "download_trials_mbps": [
+        510.89,
+        558.99,
+        575.84
+      ],
+      "connection_start_ms": 2179.2,
+      "reconnect_ms": 2155.6,
+      "concurrent_success": 32,
+      "concurrent_total": 32,
+      "latency_probes": 40,
+      "bytes_per_direction_per_round": 8388608,
+      "rounds": 3
+    },
+    {
+      "method": "XHTTP/3",
+      "verified_transport": "h3",
+      "xhttp_mode": "stream-one",
+      "rtt_median_ms": 3.897,
+      "rtt_p95_ms": 10.564,
+      "upload_mbps_median": 269.34,
+      "download_mbps_median": 218.48,
+      "upload_trials_mbps": [
+        170.6,
+        269.34,
+        271.62
+      ],
+      "download_trials_mbps": [
+        218.48,
+        377.14,
+        200.11
+      ],
+      "connection_start_ms": 2247.3,
+      "reconnect_ms": 2274.1,
+      "concurrent_success": 32,
+      "concurrent_total": 32,
+      "latency_probes": 40,
+      "bytes_per_direction_per_round": 8388608,
+      "rounds": 3
+    }
+  ]
+}

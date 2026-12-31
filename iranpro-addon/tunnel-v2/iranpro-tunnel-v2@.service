@@ -1,0 +1,23 @@
+[Unit]
+Description=IranPro independent reverse profile %i
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=xray.json:/etc/iranpro-tunnel-v2/profiles/%i/xray.json
+Environment=XRAY_LOCATION_ASSET=/usr/local/libexec/iranpro-tunnel-v2
+ExecStartPre=/usr/local/libexec/iranpro-tunnel-v2/xray run -test -c %d/xray.json
+ExecStart=/usr/local/libexec/iranpro-tunnel-v2/xray run -c %d/xray.json
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LimitNOFILE=16384
+MemoryMax=512M
+TasksMax=128
+UMask=0077

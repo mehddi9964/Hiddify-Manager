@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconcile independent IranPro profiles with selected Hiddify egress
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -Es /usr/local/libexec/iranpro-tunnel-v2/manager.py reconcile
+Environment=XRAY_LOCATION_ASSET=/usr/local/libexec/iranpro-tunnel-v2
+TimeoutStartSec=300
+UMask=0077
