@@ -191,7 +191,7 @@ public Iran hostname, different high WS/TLS ports and the desired existing
 Psiphon tag. The dedicated HTTPS endpoint is separate from the existing
 owner-only/same-origin admin API. It accepts only scoped info, register, status,
 speed and stop operations for the pairing's own lanes; status describes no keys.
-Use the matching 3x-ui Reverse Auto candidate. One-time credentials are shown to
-the owner on issuance only; revoke the pairing if leaked. Do not use a broad
+Use the matching 3x-ui Reverse Auto candidate. A 256-bit secret is generated locally in the owner browser, only its SHA-256 hash
+is registered, and no API response returns the pairing secret; revoke the pairing if leaked. Do not use a broad
 admin API key or turn off existing origin/auth protections. No production
 deployment or inter-server benchmark is implied by CI.

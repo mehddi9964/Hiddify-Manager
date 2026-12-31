@@ -1,4 +1,4 @@
-import json, tempfile, unittest, os, subprocess, re, uuid
+import json, tempfile, unittest, os, subprocess, re, uuid, secrets
 from urllib.parse import urlencode
 from pathlib import Path
 from unittest.mock import patch
@@ -13,7 +13,10 @@ class PairAPI(unittest.TestCase):
         for x in reversed(self.patches):x.stop()
         self.tmp.cleanup()
     def issue(self,host='ir.example.com',ws='8080',tls='8443'):
-        return p.handle({'action':'v2-pair-issue','host':host,'ws_port':ws,'tls_port':tls,'egress':'default'})
+        token=secrets.token_hex(32)
+        result=p.handle({'action':'v2-pair-issue','host':host,'ws_port':ws,'tls_port':tls,'egress':'default','token_hash':p.digest(token)})
+        self.assertNotIn('token',result);self.assertNotIn(token,json.dumps(result))
+        return {**result,'token':token}
     def test_scope(self):
         a=self.issue();b=self.issue('another.example.com');i=a['pair_id'];secret=a['token']
         def remote(op,**kw):return p.handle({'action':'v2-pair-remote','pair_id':i,'token':secret,'op':op,**kw})

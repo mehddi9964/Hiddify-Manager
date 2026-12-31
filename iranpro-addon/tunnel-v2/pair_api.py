@@ -35,7 +35,7 @@ def lane_id(p,mode):return p['id']+'-'+mode
 def summary(p):return {k:p[k] for k in ('id','host','ws_port','tls_port','egress','created','revoked')}
 
 def issue(req):
-    if set(req)!={'action','host','ws_port','tls_port','egress'}:raise ValueError('Invalid pairing fields')
+    if set(req)!={'action','host','ws_port','tls_port','egress','token_hash'}:raise ValueError('Invalid pairing fields')
     domain=host(req['host']);ws=port(req['ws_port']);tls=port(req['tls_port']);egress=req['egress']
     if ws==tls:raise ValueError('Use different WS and TLS ports')
     if not m.SELECT.fullmatch(egress):raise ValueError('Invalid selected outbound tag')
@@ -45,9 +45,10 @@ def issue(req):
     if len(live)>=10:raise ValueError('Pairing capacity reached')
     if any(p['host']==domain and ({p['ws_port'],p['tls_port']} & {ws,tls}) for p in live):raise ValueError('Pairing ports already reserved for this host')
     if len(m.manifests())>=m.MAX_PROFILES:raise ValueError('Maximum profile count reached')
-    i='p'+secrets.token_hex(8);token=secrets.token_hex(32)
-    p={'id':i,'token_hash':digest(token),'host':domain,'ws_port':ws,'tls_port':tls,'egress':selected,'created':time.time(),'revoked':False,'lanes':{}}
-    save(p);return {'ok':True,'pair_id':i,'token':token,'pair':summary(p)}
+    if not TOKEN.fullmatch(req['token_hash']):raise ValueError('Invalid pairing token hash')
+    i='p'+secrets.token_hex(8)
+    p={'id':i,'token_hash':req['token_hash'],'host':domain,'ws_port':ws,'tls_port':tls,'egress':selected,'created':time.time(),'revoked':False,'lanes':{}}
+    save(p);return {'ok':True,'pair_id':i,'pair':summary(p)}
 
 def authenticated(i,token):
     if not TOKEN.fullmatch(token or ''):raise ValueError('Invalid pairing credential')

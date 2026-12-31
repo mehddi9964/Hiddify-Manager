@@ -66,7 +66,7 @@ index 0000000..0456ada
 +  if(!match){error.value='مسیر پنل یافت نشد.';return}
 +  busy.value=true;error.value='';message.value=''
 +  try{
-+    const options:RequestInit={credentials:'same-origin',cache:'no-store'}
++    const options:RequestInit={credentials:'same-origin',cache:'no-store'}; let issuedToken=''
 +    if(action!=='status'){
 +      options.method='POST';options.headers={'Content-Type':'application/json','X-IranPro-Tunnel':'1'}
 +      options.body=JSON.stringify(action==='save'||action==='ping'||action==='test'?{action,link:raw}:action==='ping-saved'?{action:'ping'}:action==='test-saved'?{action:'test'}:{action})
@@ -671,7 +671,7 @@ index 0000000..465566e
 +<script setup lang="ts">
 +import { computed, onMounted, onUnmounted, ref } from 'vue'
 +type Profile={id:string;name:string;desired:boolean;running:boolean;healthy:boolean;health_state:string;last_seen?:number;rtt_ms?:number;speed?:{upload_mbps:number;download_mbps:number;at:number};disconnects:number;transport:string;domain:string;port:number;egress_mode:string;egress?:string;error?:string;backup:boolean;active_index:number;traffic:Record<string,number>}
-+type Response={ok:boolean;installed?:boolean;error?:string;profiles?:Profile[];available_egress?:string[];default_egress?:string;updated_at?:number;peer_package?:Record<string,unknown>;pair_id?:string;token?:string;pairs?:Pair[]}
++type Response={ok:boolean;installed?:boolean;error?:string;profiles?:Profile[];available_egress?:string[];default_egress?:string;updated_at?:number;peer_package?:Record<string,unknown>;pair_id?:string;pairs?:Pair[]}
 +type Pair={id:string;host:string;ws_port:number;tls_port:number;egress:string;revoked:boolean}
 +const pairHost=ref('')
 +const wsPort=ref('8080')
@@ -715,18 +715,18 @@ index 0000000..465566e
 +  busy.value=true
 +  if(!quiet){error.value='';notice.value=''}
 +  try{
-+    const options:RequestInit={credentials:'same-origin',cache:'no-store'}
++    const options:RequestInit={credentials:'same-origin',cache:'no-store'}; let issuedToken=''
 +    if(action!=='v2-status'){
 +      options.method='POST';options.headers={'Content-Type':'application/json','X-IranPro-Tunnel':'1'}
-+      options.body=JSON.stringify({action,...fields})
++      if(action==='v2-pair-issue'){const hex=(v:Uint8Array)=>Array.from(v,b=>b.toString(16).padStart(2,'0')).join('');issuedToken=hex(crypto.getRandomValues(new Uint8Array(32)));fields={...fields,token_hash:hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(issuedToken))))}};options.body=JSON.stringify({action,...fields})
 +    }
 +    const r:Response=await (await fetch('/'+match[1]+'/admin/iranpro-tunnel-v2/',options)).json()
 +    installed.value=r.installed!==false
 +    if(!r.ok)throw Error(r.error||'عملیات ناموفق')
 +    apply(r);loaded.value=true
 +    if(r.pairs)pairs.value=r.pairs
-+    if(action==='v2-pair-issue'&&r.token&&r.pair_id){
-+      pairLink.value=window.location.origin+'/'+match[1]+'/admin/iranpro-tunnel-pair/#'+r.pair_id+'.'+r.token
++    if(action==='v2-pair-issue'&&issuedToken&&r.pair_id){
++      pairLink.value=window.location.origin+'/'+match[1]+'/admin/iranpro-tunnel-pair/#'+r.pair_id+'.'+issuedToken
 +      notice.value='لینک اتصال اختصاصی آماده است. یک بار کپی کن و در ثنایی وارد کن.'
 +    }
 +    if(action==='v2-save'){
