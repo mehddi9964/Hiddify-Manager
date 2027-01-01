@@ -1,7 +1,7 @@
 name: IranPro Reverse V2 UI and native tests
 on:
   push:
-    branches: [iranpro-tunnel-v2, iranpro-reverse-auto-candidate]
+    branches: [iranpro-tunnel-v2, iranpro-reverse-auto-candidate, iranpro-reverse-udp-stable]
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,10 +25,12 @@ jobs:
         run: |
           npm ci
           npm run build:vite
+          test -s ../static/admin-v2/.vite/manifest.json
       - uses: actions/upload-artifact@v7
         with:
           name: hiddify-admin-reverse-auto
           path: services/panel/src/hiddifypanel/static/admin-v2/
+          include-hidden-files: true
           if-no-files-found: error
   native-reverse:
     strategy:
@@ -58,7 +60,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/reverse-core"
           go build -o "$RUNNER_TEMP/reverse-core/xray" github.com/xtls/xray-core/main
           "$RUNNER_TEMP/reverse-core/xray" version
-          curl -fsSL --retry 3 https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip -o "$RUNNER_TEMP/reverse-assets.zip"
+          curl -fsSL --retry 3 https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-linux-64.zip -o "$RUNNER_TEMP/reverse-assets.zip"
           unzip -jo "$RUNNER_TEMP/reverse-assets.zip" geoip.dat geosite.dat -d "$RUNNER_TEMP/reverse-core"
       - name: Test real encrypted ordinary Reverse with disposable loopback peers
         run: |
