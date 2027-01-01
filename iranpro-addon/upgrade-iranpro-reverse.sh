@@ -3,6 +3,13 @@
 # users, subscriptions, pairing keys, chosen exit, or legacy Reverse service.
 set -Eeuo pipefail
 umask 077
+PRESERVE_LOCAL_UI=0
+case "${1:-}" in
+    '') ;;
+    --preserve-known-local-ui) PRESERVE_LOCAL_UI=1; shift ;;
+    *) echo 'Usage: upgrade-iranpro-reverse.sh [--preserve-known-local-ui]' >&2; exit 2 ;;
+esac
+[[ $# == 0 ]] || exit 2
 REPO=mehddi9964/Hiddify-Manager
 RUN=53122981969
 REF=7688eaaef046a31f9384661482eac4c47342a0ab
@@ -47,9 +54,10 @@ chmod 755 "$WORK/candidate/xray"
 "$WORK/candidate/xray" version | grep -F 'Xray 26.12.22'
 
 gh run download "$RUN" --repo "$REPO" --name hiddify-admin-reverse-auto --dir "$WORK/ui"
-test -s "$WORK/ui/.vite/manifest.json"
-test -s "$WORK/ui/index.html"
-python3 - "$WORK/ui" <<'PY'
+verify_ui() {
+    test -s "$1/.vite/manifest.json"
+    test -s "$1/index.html"
+    python3 - "$1" <<'PY'
 import json,pathlib,sys
 p=pathlib.Path(sys.argv[1])
 m=json.loads((p/'.vite/manifest.json').read_text())
@@ -60,8 +68,12 @@ for entry in m.values():
             q=pathlib.PurePosixPath(path)
             assert not q.is_absolute() and '..' not in q.parts
             assert (p/q).is_file()
+assert any(e.get('isEntry') and e.get('file') for e in m.values())
 print('UI MANIFEST AND ASSETS OK')
 PY
+}
+UI="$WORK/ui"
+verify_ui "$UI"
 
 echo '=== COMPARE PANEL OVERLAYS ==='
 for KIND in old new; do
@@ -72,10 +84,11 @@ for KIND in old new; do
     git -C "$WORK/$KIND" apply "$WORK/$KIND.patch"
 done
 
-# Only overwrite exact changed overlay files; reject locally customized UI.
-python3 - "$PANEL" "$WORK" "$BACK/source-paths" <<'PY'
-import pathlib,subprocess,sys
-panel,work,out=map(pathlib.Path,sys.argv[1:])
+# Only overwrite exact changed overlay files. Preserve only explicitly supported local views.
+python3 - "$PANEL" "$WORK" "$BACK/source-paths" "$PRESERVE_LOCAL_UI" <<'PY'
+import hashlib,json,pathlib,shutil,subprocess,sys
+panel,work,out=map(pathlib.Path,sys.argv[1:4])
+preserve=sys.argv[4]=='1'
 def paths(kind):
     return {s.removeprefix('+++ b/') for s in (work/(kind+'.patch')).read_text().splitlines() if s.startswith('+++ b/')}
 known=paths('old')|paths('new')
@@ -91,12 +104,69 @@ scope='hiddifypanel/admin_v2'
 tracked=subprocess.check_output(['git','-C',str(panel),'diff','--name-only','HEAD','--',scope],text=True).splitlines()
 untracked=subprocess.check_output(['git','-C',str(panel),'ls-files','--others','--exclude-standard','--',scope],text=True).splitlines()
 unknown=set(tracked+untracked)-known
-if unknown:
+allowed={
+    'hiddifypanel/admin_v2/src/features/iranpro/views/IndependentXrayView.vue',
+    'hiddifypanel/admin_v2/src/features/iranpro/views/IranProView.vue',
+    'hiddifypanel/admin_v2/src/features/iranpro/views/NativeBondView.vue',
+}
+if unknown and (not preserve or not unknown <= allowed):
     raise SystemExit('Local Admin V2 customization detected; cannot replace built UI safely: '+', '.join(sorted(unknown)))
+# Keep byte-identical copies of the known non-overlapping local custom views.
+# Other customizations and changes to overlay files still abort.
+snap={}
+for p in sorted(unknown):
+    src=panel/p
+    dst=work/'new'/p
+    if not src.is_file() or src.is_symlink() or src.resolve()!=src:
+        raise SystemExit('Unsafe or deleted local UI file: '+p)
+    if dst.is_symlink() or dst.resolve()!=dst:
+        raise SystemExit('Unsafe candidate UI path: '+p)
+    dst.parent.mkdir(parents=True,exist_ok=True)
+    shutil.copyfile(src,dst)
+    snap[p]=hashlib.sha256(dst.read_bytes()).hexdigest()
+    print('Preserved local Admin V2 view:',p)
+(work/'preserved-ui.json').write_text(json.dumps(snap))
 changed=sorted(p for p in known if (work/'old'/p).read_bytes()!=(work/'new'/p).read_bytes())
 out.write_text(''.join(p+'\n' for p in changed))
 print('Overlay paths to update:',', '.join(changed) or '(UI bundle only)')
 PY
+
+if [[ "$(jq 'length' "$WORK/preserved-ui.json")" != 0 ]]; then
+    echo '=== BUILD ADMIN UI WITH PRESERVED LOCAL VIEWS (staging only) ==='
+    # The CI UI does not contain these local changes. Compile the merged tree,
+    # never the running source directory, with Hiddify's existing build helper.
+    UI="$WORK/new/hiddifypanel/static/admin-v2"
+    rm -rf -- "$UI"
+    (
+        set +e
+        set +u
+        cd "$ROOT" || exit 1
+        source scripts/common/utils.sh
+        declare -F build_panel_admin_ui >/dev/null || exit 1
+        build_panel_admin_ui "$WORK/new" --force
+        exit $?
+    )
+    verify_ui "$UI"
+fi
+
+verify_preserved_ui() {
+    python3 - "$PANEL" "$WORK" <<'PY'
+import hashlib,json,pathlib,subprocess,sys
+panel,work=map(pathlib.Path,sys.argv[1:])
+snap=json.loads((work/'preserved-ui.json').read_text())
+known={s.removeprefix('+++ b/') for kind in ('old','new') for s in (work/(kind+'.patch')).read_text().splitlines() if s.startswith('+++ b/')}
+scope='hiddifypanel/admin_v2'
+tracked=subprocess.check_output(['git','-C',str(panel),'diff','--name-only','HEAD','--',scope],text=True).splitlines()
+untracked=subprocess.check_output(['git','-C',str(panel),'ls-files','--others','--exclude-standard','--',scope],text=True).splitlines()
+if set(tracked+untracked)-known != set(snap):
+    raise SystemExit('Admin UI changed during preparation; retry safely.')
+for p in snap:
+    for f in (panel/p,work/'new'/p):
+        if not f.is_file() or f.is_symlink() or hashlib.sha256(f.read_bytes()).hexdigest()!=snap[p]:
+            raise SystemExit('Preserved UI changed during preparation: '+p)
+PY
+}
+verify_preserved_ui
 
 bash -n "$WORK/candidate/tunnel-v2/install.sh"
 bash -n "$WORK/candidate/tunnel-v2/install-panel-api.sh"
@@ -196,6 +266,7 @@ exec 9>>"$STATE/pairs/pair.lock" 10>>"$STATE/control.lock"
 LOCKS=1
 flock -w 45 -x 9
 flock -w 45 -x 10
+verify_preserved_ui
 preflight
 cp -a "$STATE" "$BACK/state"
 while IFS= read -r P; do
@@ -207,9 +278,9 @@ bash "$WORK/candidate/tunnel-v2/install-panel-api.sh"
 while IFS= read -r P; do
     install -m 644 "$WORK/new/$P" "$PANEL/$P"
 done < "$BACK/source-paths"
-chmod -R a+rX "$WORK/ui"
+chmod -R a+rX "$UI"
 mv "$LIVE" "$BACK/previous-ui"
-cp -a "$WORK/ui" "$LIVE"
+cp -a "$UI" "$LIVE"
 runuser -u hiddify-panel -- test -r "$LIVE/.vite/manifest.json"
 flock -u 10
 flock -u 9
