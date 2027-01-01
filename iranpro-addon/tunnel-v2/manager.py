@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Root-managed independent native Reverse profiles. No changes to legacy service.
 All persistent state is root-only; systemd services are isolated, unprivileged.
-Egress follows Hiddify's generated default or an explicitly named Psiphon.
+Egress is explicitly Direct or a selected Hiddify Psiphon; never hybrid.
 """
 from concurrent.futures import ThreadPoolExecutor
 import argparse, copy, fcntl, getpass, json, os, re, secrets, socket, subprocess, tempfile, time
@@ -64,19 +64,22 @@ def parse_candidate(raw):
     return c
 
 def selection(p,xray,core):
+    if p['egress']=='direct':return 'direct',None
     tag=core.get('route',{}).get('final') if p['egress']=='default' else p['egress']
     port=endpoints(xray,core).get(tag)
     if not isinstance(tag,str) or port is None:raise ValueError('Selected Hiddify outbound is not an available local Psiphon')
     return tag,port
 
-def current_selection(p):return selection(p,read(GENERATED/'xray.json'),read(GENERATED/'hiddify-core.json'))
+def current_selection(p):
+    if p['egress']=='direct':return 'direct',None
+    return selection(p,read(GENERATED/'xray.json'),read(GENERATED/'hiddify-core.json'))
 
 def dns_config(c):
     """Use routed DoH A/AAAA queries, never https+local or plaintext direct fallback."""
     c=copy.deepcopy(c)
     c['dns']={'servers':['https://1.1.1.1/dns-query','https://8.8.8.8/dns-query'],'queryStrategy':'UseIPv4','tag':'iranpro-dns-query','disableCache':False}
     c['outbounds'].append({'tag':'iranpro-dns','protocol':'dns','settings':{'rules':[{'action':'hijack','qType':1},{'action':'hijack','qType':28},{'action':'return','rCode':0}]}})
-    rules=c['routing']['rules'];idx=next(i for i,r in enumerate(rules) if r.get('ruleTag','').startswith('iranpro-psiphon-guard-'))
+    rules=c['routing']['rules'];idx=next(i for i,r in enumerate(rules) if r.get('ruleTag','').startswith('iranpro-psiphon-guard-') or (r.get('inboundTag')==[TAG] and r.get('outboundTag')==EGRESS))
     rules[idx:idx]=[
         {'type':'field','inboundTag':['iranpro-dns-query'],'ip':['1.1.1.1','8.8.8.8'],'port':'443','network':'tcp','outboundTag':EGRESS},
         {'type':'field','inboundTag':[TAG],'port':'53','network':'tcp,udp','outboundTag':'iranpro-dns'},
@@ -87,7 +90,26 @@ def render(p,port,blocked=()):
     c=copy.deepcopy(p['candidates'][p['active_index']]);o=next(o for o in c['outbounds'] if o.get('tag')==EGRESS)
     for field in ('firewall','finalRules'):
         o['settings'][field][0]['ip']=list(dict.fromkeys(o['settings'][field][0]['ip']+list(blocked)))
-    c=configure(c,port);c=dns_config(c)
+    if port is None:
+        if p['egress']!='direct' or o.get('protocol')!='freedom':
+            raise ValueError('Invalid direct egress')
+        for field in ('firewall','finalRules'):
+            fw=o['settings'][field]
+            if not any(r.get('action')=='block' and 'geoip:private' in r.get('ip',[]) for r in fw):
+                raise ValueError('Missing private network guard')
+        rules=c['routing']['rules']
+        payload=[r for r in rules if r.get('inboundTag')==[TAG] and r.get('outboundTag')==EGRESS]
+        if len(payload)!=1:raise ValueError('Missing unique direct route')
+        # Remove only the old unconditional UDP deny, never scoped guards.
+        rules[:]=[r for r in rules if not (
+            r.get('inboundTag')==[TAG] and r.get('network')=='udp'
+            and r.get('outboundTag')=='deny'
+            and r.get('ruleTag','') in ('','iranpro-psiphon-guard-udp')
+            and set(r)<={'type','ruleTag','inboundTag','network','outboundTag'})]
+        payload[0]['network']='tcp,udp'
+    else:
+        c=configure(c,port)
+    c=dns_config(c)
     c=augment(c,port=p['health_port'],stats=p['stats_port'])
     return c
 
@@ -206,7 +228,7 @@ def status_all():
         choices=sorted(endpoints(xray,core));default=core.get('route',{}).get('final')
     except (OSError,ValueError,TypeError,KeyError):
         choices=[];default=None
-    return {'ok':True,'profiles':profiles,'available_egress':choices,'default_egress':default,'updated_at':time.time()}
+    return {'ok':True,'profiles':profiles,'available_egress':['direct']+[x for x in choices if x!='direct'],'default_egress':default,'updated_at':time.time()}
 
 def reconcile_one(p,now=None):
     now=time.time() if now is None else now;i=p['id'];d=path(i);state=runtime(i)
@@ -244,6 +266,8 @@ def execute(action,i='',name='',primary='',backup='',egress='default'):
     if action=='list':return status_all()
     if action=='reconcile':return reconcile()
     if action=='save':
+        if re.fullmatch(r'p[a-f0-9]{16}-(ws|h2|h3)',i) and (path(i)/'profile.json').exists():
+            raise ValueError('Invalid pairing lane: edit egress instead')
         p=create_profile(i,name,primary,backup,egress,manifests());deploy(p,verify=True);return status_all()
     p=profile(i)
     if action=='start':p['desired']=True;deploy(p,verify=True)
@@ -267,8 +291,55 @@ def execute(action,i='',name='',primary='',backup='',egress='default'):
     else:raise ValueError('Unknown action')
     return status_all()
 
+def paired_egress(i,egress):
+    # Pair API always locks pair.lock before control.lock. Keep that order.
+    match=re.fullmatch(r'(p[a-f0-9]{16})-(ws|h2|h3)',i)
+    if not match:return None
+    d=ROOT/'pairs';f=d/(match[1]+'.json')
+    if not f.is_file():return None
+    with open(d/'pair.lock','a') as pair_lock:
+        fcntl.flock(pair_lock,fcntl.LOCK_EX)
+        pair=read(f)
+        if pair.get('revoked') or match[2] not in pair['lanes']:
+            raise ValueError('Invalid pairing lane')
+        with open(ROOT/'control.lock','a') as control:
+            fcntl.flock(control,fcntl.LOCK_EX)
+            tag,_=current_selection({'egress':egress})
+            previous=[]
+            for mode in pair['lanes']:
+                if mode not in ('ws','h2','h3'):raise ValueError('Invalid pairing lane')
+                lane=match[1]+'-'+mode
+                if (path(lane)/'profile.json').exists():previous.append(profile(lane))
+            if not any(p['id']==i for p in previous):raise ValueError('Invalid pairing lane')
+            changes=[]
+            for old in previous:
+                new=copy.deepcopy(old);new['egress']=tag
+                validate(rendered(new)[0]);changes.append((old,new))
+            # Quiesce all lanes before changing the shared exit: never run
+            # old and new exits concurrently for the same pairing.
+            attempted=[]
+            try:
+                for old,new in changes:
+                    attempted.append(old)
+                    if active(old['id']):system('stop',old['id'])
+                for old,new in changes:deploy(new,verify=True)
+                pair['egress']=tag;write(f,pair)
+            except Exception:
+                for old in attempted:system('stop',old['id'],check=False)
+                for old in reversed(attempted):
+                    try:deploy(old,verify=True)
+                    except Exception:
+                        system('stop',old['id'],check=False)
+                raise
+            result=status_all();write(STATUS,result);return result
+
 def locked(action,**kwargs):
     ROOT.mkdir(mode=0o700,exist_ok=True);BASE.mkdir(mode=0o700,exist_ok=True)
+    if action=='egress':
+        i=valid_id(kwargs.get('i'));egress=kwargs.get('egress','default')
+        if not isinstance(egress,str) or not SELECT.fullmatch(egress):raise ValueError('Invalid selected outbound tag')
+        result=paired_egress(i,egress)
+        if result is not None:return result
     with open(ROOT/'control.lock','a') as f:
         fcntl.flock(f,fcntl.LOCK_EX)
         result=execute(action,**kwargs)

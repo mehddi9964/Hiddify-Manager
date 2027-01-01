@@ -776,10 +776,10 @@ index 0000000..465566e
 +        <label>دامنه عمومی تانل ایران<input v-model="pairHost" dir="ltr" placeholder="ir.example.com" required></label>
 +        <label>پورت WS<input v-model="wsPort" type="number" min="1024" max="65535" required></label>
 +        <label>پورت TLS (TCP و UDP)<input v-model="tlsPort" type="number" min="1024" max="65535" required></label>
-+        <label>خروجی سایفون<select v-model="pairEgress"><option value="default">پیش‌فرض فعلی (ثابت می‌شود)</option><option v-for="tag in choices" :key="tag" :value="tag">{{tag}}</option></select></label>
++        <label>خروجی Direct / سایفون<select v-model="pairEgress"><option value="default">پیش‌فرض فعلی (ثابت می‌شود)</option><option v-for="tag in choices" :key="tag" :value="tag">{{tag}}</option></select></label>
 +        <button type="submit" class="primary" :disabled="busy||!installed">ساخت لینک API اختصاصی</button>
 +      </form>
-+      <small>پورت‌های جداگانه و قابل دسترسی انتخاب کنید؛ H3 به UDP مستقیم و TLS معتبر نیاز دارد. مسیر کاربران موجود تغییر نمی‌کند.</small>
++      <small>پورت‌های جداگانه و قابل دسترسی انتخاب کنید؛ H3 به UDP مستقیم و TLS معتبر نیاز دارد. Direct بعد از تست، TCP و UDP؛ سایفون فقط TCP، بدون جایگزینی خودکار.</small>
 +      <div v-if="pairLink" class="v2-form"><label class="wide">لینک محرمانه اتصال<textarea :value="pairLink" readonly dir="ltr" rows="3" spellcheck="false"/></label><button @click="copyPair">کپی لینک</button><button @click="pairLink=''">پنهان کردن</button></div>
 +      <div class="v2-actions"><button :disabled="busy" @click="request('v2-pair-list')">مدیریت اتصال‌های API</button></div>
 +      <div v-for="pair in pairs" :key="pair.id" class="v2-actions"><span>{{pair.host}} · {{pair.id}} · {{pair.revoked?'لغوشده':'فعال'}}</span><button :disabled="busy||pair.revoked" @click="revoke(pair)">لغو دسترسی و توقف مسیرهای آن</button></div>
@@ -791,7 +791,7 @@ index 0000000..465566e
 +        <label>نام نمایشی<input v-model="name" :disabled="busy" maxlength="80" placeholder="پنل ایران ۱" required></label>
 +        <label class="wide">لینک اختصاصی Reverse اصلی<textarea v-model="primary" :disabled="busy" dir="ltr" autocomplete="off" spellcheck="false" maxlength="4096" rows="3" placeholder="vless://…" required/></label>
 +        <label class="wide">لینک پشتیبان (اختیاری؛ UUID مجزا)<textarea v-model="backup" :disabled="busy" dir="ltr" autocomplete="off" spellcheck="false" maxlength="4096" rows="2" placeholder="vless://…"/></label>
-+        <label class="wide">خروجی سایفون<select v-model="egress" :disabled="busy"><option value="default">پیش‌فرض هیدیفای — {{ defaultEgress||'نامشخص' }}</option><option v-if="egress!=='default'&&!choices.includes(egress)" :value="egress">{{ egress }} (ناموجود)</option><option v-for="tag in choices" :key="tag" :value="tag">{{ tag }}</option></select></label>
++        <label class="wide">خروجی Direct / سایفون<select v-model="egress" :disabled="busy"><option value="default">پیش‌فرض هیدیفای — {{ defaultEgress||'نامشخص' }}</option><option v-if="egress!=='default'&&!choices.includes(egress)" :value="egress">{{ egress }} (ناموجود)</option><option v-for="tag in choices" :key="tag" :value="tag">{{ tag }}</option></select></label>
 +        <div class="wide v2-actions"><button class="primary" type="submit" :disabled="busy||!valid||!installed">ذخیره تنظیمات</button><button v-if="editing" type="button" @click="cancel">لغو ویرایش</button></div>
 +      </form>
 +      <small>WS، XHTTP/2 و XHTTP/3 از روی لینک تعیین می‌شوند. هر مسیر باید UUID اختصاصی و تنظیمات رمزنگاری مطابق ثنایی داشته باشد.</small>
@@ -810,7 +810,7 @@ index 0000000..465566e
 +      <p class="muted">آخرین پروب: {{ date(p.last_seen) }} · آخرین تست سرعت: {{ date(p.speed?.at) }} · شمارنده‌های Xray از زمان اجرای فرآیند</p>
 +      <p v-if="p.error" class="warn">{{ errors[p.error]||p.error }}</p>
 +      <label>خروجی فعال: <span dir="ltr">{{ p.egress||'—' }}</span></label>
-+      <div class="v2-actions"><select v-model="changedEgress[p.id]" :disabled="busy"><option value="default">پیش‌فرض هیدیفای</option><option v-if="changedEgress[p.id]!=='default'&&!choices.includes(changedEgress[p.id])" :value="changedEgress[p.id]">{{ changedEgress[p.id] }} (ناموجود)</option><option v-for="tag in choices" :key="tag" :value="tag">{{ tag }}</option></select><button :disabled="busy||changedEgress[p.id]===p.egress_mode" @click="request('v2-egress',{id:p.id,egress:changedEgress[p.id]})">تغییر خروجی</button></div>
++      <div class="v2-actions"><select v-model="changedEgress[p.id]" :disabled="busy"><option value="default">پیش‌فرض هیدیفای</option><option v-if="changedEgress[p.id]!=='default'&&!choices.includes(changedEgress[p.id])" :value="changedEgress[p.id]">{{ changedEgress[p.id] }} (ناموجود)</option><option v-for="tag in choices" :key="tag" :value="tag">{{ tag }}</option></select><button :disabled="busy||changedEgress[p.id]===p.egress_mode" @click="request('v2-egress',{id:p.id,egress:changedEgress[p.id]})">تغییر خروجی (همه مسیرهای Pairing)</button></div>
 +      <div class="v2-actions">
 +        <button class="primary" :disabled="busy||p.desired" @click="request('v2-start',{id:p.id})">راه‌اندازی</button>
 +        <button :disabled="busy||!p.desired" @click="stop(p)">توقف</button>

@@ -84,7 +84,7 @@ def remote(req):
         for lane in p['lanes']:
             i=lane_id(p,lane)
             if (m.path(i)/'profile.json').exists():rows.append({'mode':lane,**m.report(m.profile(i))})
-        return {'ok':True,'profiles':rows}
+        return {'ok':True,'pair':summary(p),'profiles':rows}
     if op=='stop':
         failed=stop_lanes(p);return {'ok':not failed,'failed':failed}
     if mode not in MODES:raise ValueError('Invalid pairing mode')

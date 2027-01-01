@@ -33,6 +33,34 @@ class Tests(unittest.TestCase):
         c['route']['final']='direct'
         with self.assertRaises(ValueError):m.selection(p,x,c)
         self.assertEqual(m.selection({'egress':'test-psiphon'},x,c),('test-psiphon',27008))
+    def test_direct_and_strict_psiphon(self):
+        p=m.create_profile('a','A',link(),egress='direct',ports=(25000,25001))
+        self.assertEqual(m.current_selection(p),('direct',None))
+        rules=p['candidates'][0]['routing']['rules']
+        rules.insert(0,{'type':'field','inboundTag':[m.TAG],'network':'udp','outboundTag':'deny'})
+        rules[-1]['network']='tcp'
+        c=m.render(p,None,['192.0.2.10'])
+        e=next(o for o in c['outbounds'] if o['tag']==m.EGRESS)
+        self.assertEqual(e['protocol'],'freedom')
+        self.assertIn('192.0.2.10',e['settings']['firewall'][0]['ip'])
+        self.assertEqual(c['routing']['rules'][-1]['network'],'tcp,udp')
+        self.assertFalse(any(r.get('network')=='udp' and r.get('outboundTag')=='deny' for r in c['routing']['rules']))
+        p['egress']='test-psiphon'
+        c=m.render(p,27007)
+        self.assertEqual(c['routing']['rules'][-1]['network'],'tcp')
+        self.assertTrue(any(r.get('network')=='udp' and r.get('outboundTag')=='deny' for r in c['routing']['rules']))
+    def test_paired_egress_atomic(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);base=root/'profiles';pairroot=root/'pairs';pairroot.mkdir()
+            pairid='p'+'1'*16;pair={'id':pairid,'egress':'test-psiphon','revoked':False,'lanes':{'ws':'a','h2':'b'}}
+            f=pairroot/(pairid+'.json');m.write(f,pair)
+            for mode in pair['lanes']:
+                p=m.create_profile(pairid+'-'+mode,mode,link(),egress='test-psiphon',ports=(25000,25001))
+                m.write(base/p['id']/'profile.json',p)
+            with patch.object(m,'ROOT',root),patch.object(m,'BASE',base),patch.object(m,'STATUS',root/'status.json'),patch.object(m,'local_ips',return_value=[]),patch.object(m,'validate'),patch.object(m,'active',return_value=True),patch.object(m,'system'),patch.object(m,'status_all',return_value={'profiles':[]}),patch.object(m,'deploy',side_effect=lambda p,**kw:m.write(base/p['id']/'profile.json',p)):
+                m.locked('egress',i=pairid+'-ws',egress='direct')
+                self.assertEqual(m.read(f)['egress'],'direct')
+                self.assertTrue(all(m.profile(pairid+'-'+mode)['egress']=='direct' for mode in pair['lanes']))
     def test_guards(self):
         p=m.create_profile('a','A',link('h3'),ports=(25000,25001))
         c=m.render(p,27007,['192.0.2.10'])

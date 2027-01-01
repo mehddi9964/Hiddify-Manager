@@ -28,7 +28,9 @@ unique client UUID on every primary and backup, distinct from the legacy
 reverse. Explicit `--egress core-outbound-psiphon-de` (example: verify with
 the list command) pins exactly that outbound; `default` follows Hiddify's
 generated default only when it is a verified Psiphon local SOCKS. No fallback
-to Direct, WARP, another Psiphon tag or an arbitrary remote proxy. If selected
+to Direct, WARP, another Psiphon tag or an arbitrary remote proxy. Explicit
+`--egress direct` is separately available; it keeps private/reserved IP and SMTP
+guards and permits TCP and UDP over the same server exit. If selected
 Psiphon is unavailable, the affected profile is stopped and retried on the
 next reconcile. Changing the saved selection changes that profile only.
 The reconciliation timer checks every 15 seconds after the previous run,
@@ -133,9 +135,9 @@ HTTPS check. Real production speed, packet loss and 24-hour uptime need
 measurements on your two servers. The manager does not change the
 existing users' routes or 3x-ui databases.
 
-DNS A/AAAA handling routes DoH through selected Psiphon with IPv4 query
-strategy, no plaintext direct fallback. Other UDP payload remains blocked
-because Psiphon SOCKS egress is TCP-only. XHTTP/3 outer UDP transport and
+DNS A/AAAA handling routes DoH through the selected egress with IPv4 query
+strategy, no plaintext direct fallback. User UDP is allowed with explicit Direct,
+and remains blocked for Psiphon because that SOCKS egress is TCP-only. XHTTP/3 outer UDP transport and
 user UDP are different.
 
 ## Verification
@@ -195,3 +197,22 @@ Use the matching 3x-ui Reverse Auto candidate. A 256-bit secret is generated loc
 is registered, and no API response returns the pairing secret; revoke the pairing if leaked. Do not use a broad
 admin API key or turn off existing origin/auth protections. No production
 deployment or inter-server benchmark is implied by CI.
+
+## Reverse Auto: consistent exit and native UDP
+
+Choose `direct` explicitly or a specific available Psiphon tag. The owner
+may change the exit on any registered pairing lane: the server validates all
+registered lane configurations, stops the old lanes, deploys the new configurations,
+and updates pairing metadata under the same ordered locks. If deployment fails,
+it attempts to restore the previous configs; an unsuccessful restoration stops
+the affected lane. During an exit change traffic can briefly stop. The scoped
+peer API cannot change the approved exit, and lane identity/encryption is unchanged.
+No automatic Direct/Psiphon mixing or failover between exit tags is performed.
+
+Existing manually modified pairings must be reviewed and backed up before upgrade.
+If pairing egress differs from local lane profiles, use the authorized owner egress
+change to select the intended exit consistently. Do not rotate existing keys
+or recreate users to fix routing. After the matching 3x-ui upgrade, test real
+HTTPS and UDP via a user inbound and verify public exit IP before moving traffic.
+Psiphon UDP was not demonstrated by the live SOCKS tests; do not claim support
+or promise a fixed Psiphon IP. Native H2/H3 tests require actual reachability.
