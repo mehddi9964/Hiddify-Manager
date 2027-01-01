@@ -664,14 +664,14 @@ index 0000000..ef58e40
 +        return {"status":"unreachable", "latency_ms":None, "country":None, "ip":None, "speed_mbps":None}
 diff --git a/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelV2View.vue b/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelV2View.vue
 new file mode 100644
-index 0000000..465566e
+index 0000000..d6c5482
 --- /dev/null
 +++ b/hiddifypanel/admin_v2/src/features/iranpro/views/TunnelV2View.vue
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,176 @@
 +<script setup lang="ts">
 +import { computed, onMounted, onUnmounted, ref } from 'vue'
-+type Profile={id:string;name:string;desired:boolean;running:boolean;healthy:boolean;health_state:string;last_seen?:number;rtt_ms?:number;speed?:{upload_mbps:number;download_mbps:number;at:number};disconnects:number;transport:string;domain:string;port:number;egress_mode:string;egress?:string;error?:string;backup:boolean;active_index:number;traffic:Record<string,number>}
-+type Response={ok:boolean;installed?:boolean;error?:string;profiles?:Profile[];available_egress?:string[];default_egress?:string;updated_at?:number;peer_package?:Record<string,unknown>;pair_id?:string;pairs?:Pair[]}
++type Profile={id:string;name:string;desired:boolean;running:boolean;healthy:boolean;health_state:string;last_seen?:number;rtt_ms?:number;connect_ms?:number;p95_ms?:number;jitter_ms?:number;probe_samples?:number;dns_cache?:boolean;speed?:{upload_mbps:number;download_mbps:number;at:number};disconnects:number;transport:string;domain:string;port:number;egress_mode:string;egress?:string;error?:string;backup:boolean;active_index:number;traffic:Record<string,number>;live_mbps?:Record<string,number>}
++type Response={ok:boolean;installed?:boolean;error?:string;profiles?:Profile[];available_egress?:string[];default_egress?:string;updated_at?:number;peer_package?:Record<string,unknown>;pair_id?:string;pairs?:Pair[];network?:{tcp_cc?:string;load_1m?:number;cpu_count?:number;memory_available_kib?:number;interfaces?:{interface:string;mtu:number}[]}}
 +type Pair={id:string;host:string;ws_port:number;tls_port:number;egress:string;revoked:boolean}
 +const pairHost=ref('')
 +const wsPort=ref('8080')
@@ -680,6 +680,7 @@ index 0000000..465566e
 +const pairLink=ref('')
 +const pairs=ref<Pair[]>([])
 +const profiles=ref<Profile[]>([])
++const network=ref<Response['network']>()
 +const choices=ref<string[]>([])
 +const defaultEgress=ref<string>()
 +const installed=ref(true)
@@ -702,6 +703,7 @@ index 0000000..465566e
 +const date=(v?:number)=>v?new Date(v*1000).toLocaleString('fa-IR'):'—'
 +const bytes=(v?:number)=>v===undefined?'—':v>=1073741824?(v/1073741824).toFixed(2)+' GB':v>=1048576?(v/1048576).toFixed(2)+' MB':(v/1024).toFixed(1)+' KB'
 +function apply(r:Response){
++  if(r.network)network.value=r.network
 +  if(r.profiles){profiles.value=r.profiles;for(const key of Object.keys(changedEgress.value))if(!profiles.value.some(p=>p.id===key))delete changedEgress.value[key]}
 +  if(r.available_egress)choices.value=r.available_egress
 +  if(r.default_egress!==undefined)defaultEgress.value=r.default_egress
@@ -762,6 +764,16 @@ index 0000000..465566e
 +
 +<template>
 +  <div class="v2-pane">
++    <section v-if="network" class="v2-panel">
++      <h3>Reverse V3 — وضعیت سرور</h3>
++      <div class="v2-stats">
++        <div><small>TCP congestion</small><strong>{{network.tcp_cc||'—'}}</strong></div>
++        <div><small>Load / CPU</small><strong>{{network.load_1m??'—'}} / {{network.cpu_count??'—'}}</strong></div>
++        <div><small>RAM آزاد</small><strong>{{network.memory_available_kib===undefined?'—':Math.round(network.memory_available_kib/1024)+' MiB'}}</strong></div>
++        <div v-for="i in network.interfaces" :key="i.interface"><small>{{i.interface}}</small><strong>MTU {{i.mtu}}</strong></div>
++      </div>
++      <small>سیاست و توزیع اتصال در ثنایی مدیریت می‌شود؛ تغییر BBR سراسری فقط با تأیید مدیر و MTU به شکل تشخیصی است.</small>
++    </section>
 +    <div class="v2-metrics">
 +      <div><small>تانل‌های ثبت‌شده</small><strong>{{ profiles.length }} / 32</strong></div>
 +      <div><small>سرویس فعال</small><strong>{{ running }}</strong></div>
@@ -800,9 +812,15 @@ index 0000000..465566e
 +    <section v-for="p in profiles" :key="p.id" class="v2-panel">
 +      <div class="v2-heading"><div><h3>{{ p.name }}</h3><span dir="ltr">{{ p.id }} · {{ p.transport }} · {{ p.domain }}:{{ p.port }}</span></div><span class="pill" :class="p.healthy?'ok':p.running?'warn':'muted'">{{ p.healthy?'تأییدشده':p.running?'در حال اجرا؛ منتظر پروب':'متوقف' }}</span></div>
 +      <div class="v2-stats">
++        <div><small>RTT p95</small><strong dir="ltr">{{p.p95_ms==null?'—':p.p95_ms+' ms'}}</strong></div>
++        <div><small>Jitter پروب</small><strong dir="ltr">{{p.jitter_ms==null?'—':p.jitter_ms+' ms'}}</strong></div>
++        <div><small>زمان برقراری پروب</small><strong dir="ltr">{{p.connect_ms==null?'—':p.connect_ms+' ms'}}</strong></div>
++        <div><small>نمونه واقعی RTT</small><strong>{{p.probe_samples??'—'}}</strong></div>
++        <div><small>DNS Cache (DoH)</small><strong>{{p.dns_cache?'Configured':'—'}}</strong></div>
 +        <div><small>تأخیر مسیر واقعی</small><strong dir="ltr">{{ p.rtt_ms===null||p.rtt_ms===undefined?'—':p.rtt_ms+' ms' }}</strong></div>
 +        <div><small>دانلود تست</small><strong dir="ltr">{{ p.speed?p.speed.download_mbps+' Mbps':'—' }}</strong></div>
 +        <div><small>آپلود تست</small><strong dir="ltr">{{ p.speed?p.speed.upload_mbps+' Mbps':'—' }}</strong></div>
++        <div><small>نرخ ارسال / دریافت</small><strong dir="ltr">{{p.live_mbps?.uplink??'—'}} / {{p.live_mbps?.downlink??'—'}} Mbps</strong></div>
 +        <div><small>داده خروجی / ورودی</small><strong dir="ltr">{{ bytes(p.traffic?.uplink) }} / {{ bytes(p.traffic?.downlink) }}</strong></div>
 +        <div><small>قطع پروب</small><strong>{{ p.disconnects }}</strong></div>
 +        <div><small>مسیر فعال</small><strong>{{ p.active_index===0?'اصلی':'پشتیبان' }}</strong></div>

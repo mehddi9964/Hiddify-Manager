@@ -54,7 +54,7 @@ def augment(c,port=ORIGIN_PORT,stats=STATS_PORT):
 class Monitor:
     def __init__(self,token,path=None):
         self.token=token;self.path=Path(path) if path else None
-        self.data={"last_seen":None,"connected_since":None,"disconnects":0,"rtt_ms":None,"connect_ms":None,"speed":None}
+        self.data={"last_seen":None,"connected_since":None,"disconnects":0,"rtt_ms":None,"connect_ms":None,"speed":None,"rtt_samples":[]}
         if self.path:
             with contextlib.suppress(OSError,ValueError):
                 old=json.loads(self.path.read_text())
@@ -100,7 +100,10 @@ class Monitor:
             if not 0<rtt<=60000 or not 0<connect<=60000:return
             self.expire();now=time.time()
             if self.data["connected_since"] is None:self.data["connected_since"]=now
-            self.data.update(last_seen=now,rtt_ms=rtt,connect_ms=connect);self.persist()
+            samples=self.data.get("rtt_samples",[])
+            if not isinstance(samples,list):samples=[]
+            samples=[v for v in samples[-29:] if type(v) is int and 0<v<=60000]+[rtt]
+            self.data.update(last_seen=now,rtt_ms=rtt,connect_ms=connect,rtt_samples=samples);self.persist()
             if speed:
                 await asyncio.wait_for(read_bytes(r,SPEED_BYTES),25)
                 await send(w,b"A")
@@ -166,3 +169,4 @@ async def run():
         control=await asyncio.start_unix_server(monitor.control,str(path));path.chmod(0o600)
         async with server,control:await asyncio.gather(server.serve_forever(),control.serve_forever())
 if __name__=="__main__":asyncio.run(run())
+

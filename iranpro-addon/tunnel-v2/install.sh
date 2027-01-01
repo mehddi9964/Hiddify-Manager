@@ -11,7 +11,7 @@ case "$MODE" in
   *) echo "Usage: bash install.sh foreign [Xray binary] [assets directory] | iran"; exit 2;;
 esac
 install -d -m 755 "$LIB"
-install -m 644 "$HERE"/{monitor,health_v2,check_portal,peer_router}.py "$LIB/"
+install -m 644 "$HERE"/{monitor,health_v2,check_portal,peer_router,network_v3}.py "$LIB/"
 if [[ $MODE = foreign ]]; then
   CORE=${2:-/usr/local/libexec/iranpro-xray/26.12.22/xray}
   ASSETS=${3:-/opt/hiddify-manager/services/xray/bin}
@@ -34,3 +34,4 @@ else
   systemctl daemon-reload
   echo "Installed Iran-side health probe files only; no x-ui configuration changed."
 fi
+

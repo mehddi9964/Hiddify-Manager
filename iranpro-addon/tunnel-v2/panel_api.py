@@ -28,7 +28,7 @@ def handle(req):
             result=manager.read(manager.STATUS)
             if not isinstance(result,dict) or 'profiles' not in result:raise ValueError
             # Explicitly keep only the fields produced by status_all.
-            return {k:result[k] for k in ('ok','profiles','available_egress','default_egress','updated_at') if k in result}
+            return {k:result[k] for k in ('ok','profiles','available_egress','default_egress','updated_at','network') if k in result}
         except (OSError,ValueError):return manager.locked('list')
     i=manager.valid_id(req.get('id'))
     if action=='v2-save':
@@ -55,3 +55,4 @@ def main():
         print(json.dumps({'ok':False,'error':'Tunnel operation failed; check the local journal'}))
 
 if __name__=='__main__':main()
+

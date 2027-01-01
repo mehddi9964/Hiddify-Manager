@@ -4,7 +4,8 @@ All persistent state is root-only; systemd services are isolated, unprivileged.
 Egress is explicitly Direct or a selected Hiddify Psiphon; never hybrid.
 """
 from concurrent.futures import ThreadPoolExecutor
-import argparse, copy, fcntl, getpass, json, os, re, secrets, socket, subprocess, tempfile, time
+import argparse, copy, fcntl, getpass, json, os, re, secrets, socket, subprocess, tempfile, time, math, statistics
+import network_v3
 from pathlib import Path
 from config import TAG
 from link import parse_link
@@ -217,7 +218,11 @@ def report(p,now=None):
     i=p['id'];now=time.time() if now is None else now;h=health(i);r=runtime(i);running=active(i)
     last=h.get('last_seen');verified=running and isinstance(last,(float,int)) and 0<=now-last<=35 and last>=r.get('config_started_at',0)
     s=settings(p['candidates'][p['active_index']])['settings']
-    return {'id':i,'name':p['name'],'desired':p['desired'],'running':running,'healthy':bool(verified),'health_state':'verified' if verified else 'stale' if last else 'unverified','last_seen':last,'rtt_ms':h.get('rtt_ms') if verified else None,'speed':h.get('speed'),'disconnects':h.get('disconnects',0),'transport':transport(p['candidates'][p['active_index']]),'domain':s['address'],'port':s['port'],'egress_mode':p['egress'],'egress':r.get('egress'),'error':r.get('error'),'backup':len(p['candidates'])>1,'active_index':p['active_index'],'traffic':counters(p) if running else {}}
+    sample=h.get('rtt_samples',[])
+    sample=[v for v in sample[-30:] if type(v) is int and 0<v<=60000] if isinstance(sample,list) else []
+    p95=sorted(sample)[math.ceil(.95*len(sample))-1] if sample else None
+    jitter=round(statistics.mean(abs(b-a) for a,b in zip(sample,sample[1:])),1) if len(sample)>1 else None
+    return {'id':i,'name':p['name'],'desired':p['desired'],'running':running,'healthy':bool(verified),'health_state':'verified' if verified else 'stale' if last else 'unverified','last_seen':last,'rtt_ms':h.get('rtt_ms') if verified else None,'connect_ms':h.get('connect_ms') if verified else None,'p95_ms':p95,'jitter_ms':jitter,'probe_samples':len(sample),'dns_cache':True,'speed':h.get('speed'),'disconnects':h.get('disconnects',0),'transport':transport(p['candidates'][p['active_index']]),'domain':s['address'],'port':s['port'],'egress_mode':p['egress'],'egress':r.get('egress'),'error':r.get('error'),'backup':len(p['candidates'])>1,'active_index':p['active_index'],'traffic':counters(p) if running else {}}
 
 def status_all():
     rows=manifests()
@@ -228,7 +233,20 @@ def status_all():
         choices=sorted(endpoints(xray,core));default=core.get('route',{}).get('final')
     except (OSError,ValueError,TypeError,KeyError):
         choices=[];default=None
-    return {'ok':True,'profiles':profiles,'available_egress':['direct']+[x for x in choices if x!='direct'],'default_egress':default,'updated_at':time.time()}
+    now=time.time()
+    try:
+        prior=read(STATUS);dt=now-prior['updated_at'];old={r['id']:r for r in prior['profiles']}
+        if 2<=dt<=120:
+            for row in profiles:
+                previous=old.get(row['id'],{}).get('traffic',{})
+                if row['running'] and old.get(row['id'],{}).get('running'):
+                    rates={}
+                    for key in ('uplink','downlink'):
+                        a,b=previous.get(key),row['traffic'].get(key)
+                        if type(a) is int and type(b) is int and b>=a:rates[key]=round((b-a)*8/dt/1e6,2)
+                    row['live_mbps']=rates
+    except (OSError,ValueError,TypeError,KeyError):pass
+    return {'ok':True,'profiles':profiles,'available_egress':['direct']+[x for x in choices if x!='direct'],'default_egress':default,'updated_at':now,'network':network_v3.snapshot()}
 
 def reconcile_one(p,now=None):
     now=time.time() if now is None else now;i=p['id'];d=path(i);state=runtime(i)
@@ -360,3 +378,4 @@ def main():
         p.exit(1,msg+'\n')
 
 if __name__=='__main__':main()
+

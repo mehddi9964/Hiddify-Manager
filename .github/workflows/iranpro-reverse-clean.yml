@@ -1,7 +1,7 @@
 name: IranPro Reverse V2 UI and native tests
 on:
   push:
-    branches: [iranpro-tunnel-v2, iranpro-reverse-auto-candidate, iranpro-reverse-udp-stable]
+    branches: [iranpro-tunnel-v2, iranpro-reverse-auto-candidate, iranpro-reverse-udp-stable, iranpro-reverse-v3-candidate]
   workflow_dispatch:
 permissions:
   contents: read
@@ -81,4 +81,5 @@ jobs:
           name: hiddify-reverse-auto-core-${{ matrix.arch }}
           path: candidate/
           if-no-files-found: error
+
 
